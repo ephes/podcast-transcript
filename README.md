@@ -405,8 +405,13 @@ omits metadata values, including the prompt.
 
 Each `transcribe` invocation holds a per-episode OS file lock from preparation through final exports.
 A concurrent invocation for the same episode exits with “Episode cache is busy”; retry when the
-first run finishes. Other episodes can run concurrently. Locks are released on failures and process
-exit. Leave library-managed files in the `.locks` directory under `TRANSCRIPT_DIR` alone
+first run finishes. Other episodes can run concurrently. Both transcription and last-success
+restore attempt to release the lock even when the operation fails. If release also fails, the
+original error keeps its recovery details and the CLI reports the lock failure separately.
+On Python 3.11 and later this is an exception note, and on Python 3.10 it is a log warning.
+After a successful operation, a release failure is logged as a warning and the installed
+transcript paths are still returned. The OS releases its locks on process exit. Leave
+library-managed files in the `.locks` directory under `TRANSCRIPT_DIR` alone
 (they persist on Unix); do not manually remove locks or episode data while a transcription is active.
 
 Native media/model command stderr is drained into a 2,000-byte memory tail (up to 20 displayed

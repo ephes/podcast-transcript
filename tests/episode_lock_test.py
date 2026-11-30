@@ -5,8 +5,10 @@ import time
 
 import pytest
 
-from podcast_transcript import audio as audio_module
+import podcast_transcript
+from podcast_transcript import audio as audio_module, single_track
 from podcast_transcript.audio import Audio
+from podcast_transcript.safe_io import PublicationUncertainError
 from podcast_transcript.single_track import transcribe
 from single_track_test import RecordingBackend, _fake_prepare
 
@@ -122,3 +124,73 @@ def test_episode_lock_released_on_pipeline_failure(mocker, tmp_path, stage):
         "https://example.test/episode.mp3", RecordingBackend("m", "text")
     )
     assert paths["plain text"].read_text() == "text"
+
+
+@pytest.fixture
+def fail_lock_release(monkeypatch):
+    release = single_track.FileLock.release
+
+    def release_then_fail(self, force=False):
+        was_locked = self.is_locked
+        release(self, force=force)
+        if was_locked:
+            raise OSError("synthetic release failure")
+
+    monkeypatch.setattr(single_track.FileLock, "release", release_then_fail)
+
+
+def test_cli_reports_recovery_error_when_lock_release_fails(
+    tmp_path, monkeypatch, capsys, caplog, fail_lock_release
+):
+    target = tmp_path / "transcript.txt"
+    primary = PublicationUncertainError(target, target.parent)
+    received = []
+
+    def fail_publication(audio, backend):
+        raise primary
+
+    def record_error(url, backend):
+        try:
+            return transcribe(url, backend)
+        except Exception as error:
+            received.append(error)
+            raise
+
+    monkeypatch.setattr(single_track.settings, "transcript_dir", tmp_path)
+    monkeypatch.setattr(single_track, "_transcribe_locked", fail_publication)
+    monkeypatch.setattr(podcast_transcript, "transcribe", record_error)
+    monkeypatch.setattr(
+        podcast_transcript, "whisper_cpp_from_settings_and_args", lambda *_: None
+    )
+    monkeypatch.setattr(sys, "argv", ["transcribe", "https://example.test/audio.mp3"])
+
+    with pytest.raises(SystemExit) as raised:
+        podcast_transcript.transcribe_cli()
+
+    assert raised.value.code == 1
+    assert received == [primary]
+    output = " ".join(capsys.readouterr().out.split())
+    assert "Output was published" in output
+    assert "Durability is uncertain" in output
+    warning = "Could not release the episode cache lock."
+    if sys.version_info >= (3, 11):
+        assert warning in primary.__notes__
+        assert warning in output
+    else:
+        assert warning in caplog.text
+    assert "synthetic release failure" not in output + caplog.text
+
+
+def test_transcribe_returns_installed_paths_when_lock_release_fails(
+    tmp_path, monkeypatch, caplog, fail_lock_release
+):
+    monkeypatch.setattr(single_track.settings, "transcript_dir", tmp_path)
+    monkeypatch.setattr(Audio, "prepare_audio_for_transcription", _fake_prepare)
+    monkeypatch.setattr(audio_module, "get_audio_duration", lambda _: 1.0)
+
+    paths = transcribe(
+        "https://example.test/episode.mp3", RecordingBackend("model", "transcript")
+    )
+
+    assert paths["plain text"].read_text() == "transcript"
+    assert "Could not release the episode cache lock." in caplog.text

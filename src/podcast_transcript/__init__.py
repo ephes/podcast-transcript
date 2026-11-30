@@ -2,7 +2,11 @@ import argparse
 import importlib.util
 from rich.console import Console
 
-from .single_track import transcribe, restore_last_success
+from .single_track import (
+    _EPISODE_LOCK_RELEASE_WARNING,
+    transcribe,
+    restore_last_success,
+)
 from .config import settings, Settings
 from . import backends
 from .audio import safe_display_source, safe_diagnostic
@@ -169,6 +173,8 @@ def transcribe_cli():
             style="red",
             markup=False,
         )
+        if _EPISODE_LOCK_RELEASE_WARNING in getattr(e, "__notes__", ()):
+            console.print(_EPISODE_LOCK_RELEASE_WARNING, style="yellow", markup=False)
         exit(1)
 
 

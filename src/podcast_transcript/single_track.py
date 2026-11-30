@@ -1,5 +1,6 @@
 import json
 import hashlib
+import logging
 import re
 import shutil
 import sys
@@ -7,7 +8,7 @@ import stat
 import os
 import tempfile
 from collections.abc import Callable
-from contextlib import contextmanager, closing
+from contextlib import contextmanager, closing, suppress
 from fractions import Fraction
 from html import escape
 
@@ -55,6 +56,10 @@ from .safe_io import (
     write_complete,
     write_text_atomic,
 )
+
+
+logger = logging.getLogger(__name__)
+_EPISODE_LOCK_RELEASE_WARNING = "Could not release the episode cache lock."
 
 
 MODEL_DIRECTORY_DESCRIPTORS_SUPPORTED = (
@@ -520,10 +525,26 @@ def _episode_lock(audio: Audio):
         raise RuntimeError(
             "Episode cache is busy; retry after the other transcription finishes."
         ) from exc
+    body_error: BaseException | None = None
     try:
         yield
+    except BaseException as exc:
+        body_error = exc
+        raise
     finally:
-        lock.release()
+        try:
+            lock.release()
+        except Exception:
+            # Cleanup reporting must preserve the primary error or result.
+            with suppress(Exception):
+                if body_error is None:
+                    logger.warning(
+                        "Episode operation completed. %s", _EPISODE_LOCK_RELEASE_WARNING
+                    )
+                elif sys.version_info >= (3, 11):
+                    BaseException.add_note(body_error, _EPISODE_LOCK_RELEASE_WARNING)
+                else:
+                    logger.warning(_EPISODE_LOCK_RELEASE_WARNING)
 
 
 def transcribe(url: str, backend: TranscriptionBackend) -> dict[str, Path]:
