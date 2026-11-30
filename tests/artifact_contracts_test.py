@@ -163,13 +163,44 @@ def combine_multiple(source, out):
     track.combine_dote_chunks([source, source], out, [1, 1])
 
 
-EXPORTERS = [
-    combine_one,
-    combine_multiple,
+FORMAT_EXPORTERS = [
     track.convert_dote_to_podlove,
     track.convert_to_webvtt,
     track.convert_to_plaintext,
 ]
+EXPORTERS = [combine_one, combine_multiple, *FORMAT_EXPORTERS]
+
+
+@pytest.mark.parametrize("exporter", FORMAT_EXPORTERS)
+@pytest.mark.parametrize(
+    "alias_kind", ["same-path", "parent-component", "hard-link", "symlink"]
+)
+def test_standalone_export_rejects_source_alias(tmp_path, exporter, alias_kind):
+    source = dote(tmp_path / "chunk.dote.json", "00:00:00,000", "00:00:01,000")
+    original = source.read_bytes()
+
+    distinct = tmp_path / "export"
+    exporter(source, distinct)
+    assert "hello" in distinct.read_text(encoding="utf-8")
+    assert distinct.read_bytes() != original
+
+    if alias_kind == "same-path":
+        alias = source
+    elif alias_kind == "parent-component":
+        subdir = tmp_path / "subdir"
+        subdir.mkdir()
+        alias = subdir / ".." / source.name
+    else:
+        alias = tmp_path / "alias"
+        if alias_kind == "hard-link":
+            alias.hardlink_to(source)
+        else:
+            alias.symlink_to(source)
+
+    with pytest.raises(ValueError, match="destination distinct from the source"):
+        exporter(source, alias)
+    assert source.read_bytes() == original
+    assert alias.samefile(source)
 
 
 @pytest.mark.parametrize("exporter", EXPORTERS)

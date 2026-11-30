@@ -424,8 +424,21 @@ def _load_export_cues(
     )
 
 
+def _load_standalone_export_cues(
+    dote_path: Path, output_path: Path
+) -> tuple[_ExportCue, ...]:
+    cues = _load_export_cues(dote_path)
+    try:
+        aliases_source = dote_path.samefile(output_path)
+    except FileNotFoundError:
+        aliases_source = False
+    if aliases_source:
+        raise ValueError("DOTe export requires a destination distinct from the source.")
+    return cues
+
+
 def convert_dote_to_podlove(dote_path: Path, podlove_path: Path) -> None:
-    _write_podlove(_load_export_cues(dote_path), podlove_path)
+    _write_podlove(_load_standalone_export_cues(dote_path, podlove_path), podlove_path)
 
 
 def _write_podlove(cues: tuple[_ExportCue, ...], podlove_path: Path) -> None:
@@ -447,7 +460,7 @@ def _write_podlove(cues: tuple[_ExportCue, ...], podlove_path: Path) -> None:
 
 def convert_to_webvtt(dote_path: Path, vtt_path: Path) -> None:
     """Converts DOTe format to WebVTT format."""
-    _write_webvtt(_load_export_cues(dote_path), vtt_path)
+    _write_webvtt(_load_standalone_export_cues(dote_path, vtt_path), vtt_path)
 
 
 def _write_webvtt(cues: tuple[_ExportCue, ...], vtt_path: Path) -> None:
@@ -471,7 +484,9 @@ def _write_webvtt(cues: tuple[_ExportCue, ...], vtt_path: Path) -> None:
 
 def convert_to_plaintext(dote_path: Path, plaintext_path: Path) -> None:
     """Converts DOTe format to plain text."""
-    _write_plaintext(_load_export_cues(dote_path), plaintext_path)
+    _write_plaintext(
+        _load_standalone_export_cues(dote_path, plaintext_path), plaintext_path
+    )
 
 
 def _write_plaintext(cues: tuple[_ExportCue, ...], plaintext_path: Path) -> None:

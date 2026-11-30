@@ -600,6 +600,10 @@ every export from the new combined DOTe.
 Combining multiple DOTe chunks and exporting WebVTT or plaintext check each staged write for
 completeness. An incomplete write aborts publication and preserves any existing destination file.
 
+When calling the standalone Podlove, WebVTT or plaintext converters, choose a destination
+distinct from the DOTe source. A destination that refers to the same file, including through
+another path spelling or a hard link or symlink, raises `ValueError` before publication.
+
 - **DOTe JSON (*.dote.json)**: A JSON format suitable for further processing or integration with other tools.
 - **Podlove JSON (*.podlove.json)**: A JSON format compatible with [Podlove](https://podlove.org/) transcripts.
   The entire DOTe file is validated before publication. The export reuses the validated integer
