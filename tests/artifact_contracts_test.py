@@ -538,6 +538,37 @@ def test_cached_raw_transcript_refuses_symlink(tmp_path):
     assert target.read_bytes() == b'{"segments":[]}'
 
 
+def test_dote_admits_supplied_snapshot_before_cues(tmp_path, monkeypatch):
+    path = tmp_path / "chunk.dote.json"
+    snapshot = (
+        b'{"lines":[{"text":"Cue","startTime":"00:00:00,000",'
+        b'"endTime":"00:00:01,000"}]}'
+    )
+    monkeypatch.setattr(
+        transcript_validation, "LOCAL_TRANSCRIPT_MAX_BYTES", len(snapshot)
+    )
+    load = transcript_validation.load_dote
+    path.write_bytes(snapshot)
+    expected = load(path, max_lines=1)
+
+    oversized = snapshot + b" "
+    path.write_bytes(oversized)
+    with pytest.raises(ValueError, match=r"DOTe transcript .*byte limit") as file_error:
+        load(path, max_lines=0)
+    path.unlink()
+    assert load(path, snapshot=snapshot, max_lines=1) == expected
+    with pytest.raises(ValueError, match="episode line limit"):
+        load(path, snapshot=snapshot, max_lines=0)
+
+    def unexpected_parse(*args):
+        pytest.fail("oversized snapshot reached JSON parsing")
+
+    monkeypatch.setattr(transcript_validation, "loads_unique", unexpected_parse)
+    with pytest.raises(ValueError) as snapshot_error:
+        load(path, snapshot=oversized, max_lines=0)
+    assert str(snapshot_error.value) == str(file_error.value)
+
+
 def test_multichunk_dote_admits_bounded_files_before_json(tmp_path, monkeypatch):
     from podcast_transcript import transcript_validation
 

@@ -173,8 +173,7 @@ def _format_timecode(milliseconds: int, *, separator: str) -> str:
 
 
 def _read_dote_json(path: Path, snapshot: bytes | None = None) -> object:
-    if snapshot is None:
-        snapshot = _read_transcript(path, "DOTe transcript")
+    snapshot = _read_transcript(path, "DOTe transcript", snapshot=snapshot)
     try:
         return loads_unique(snapshot.decode("utf-8"))
     except (ValueError, UnicodeError, RecursionError):

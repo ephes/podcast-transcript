@@ -565,8 +565,8 @@ backend response can be retried using the same prepared audio.
 Raw Whisper JSON and DOTe files must be stable, regular UTF-8 files without symlinks and at
 most 64 MiB each, counted during reading. This limit applies before JSON parsing, including
 cached chunks and DOTe inputs to multi-chunk combination or export.
-The raw Whisper loader also checks supplied byte snapshots against the same limit before UTF-8
-decoding and uses those bytes directly.
+The raw Whisper and DOTe loaders also check supplied byte snapshots against the same limit
+before UTF-8 decoding and use those bytes directly. DOTe cue-line limits still apply.
 Cached raw chunks are validated before reuse. Whisper segment text and optional top-level `text`
 must contain only Unicode scalar values, so an escaped unpaired surrogate is rejected.
 Per-chunk receipts record the digests of the validated raw Whisper bytes and the derived DOTe.

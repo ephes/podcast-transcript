@@ -3,6 +3,8 @@ Unreleased
 
 ### Fixes
 
+- Apply the local transcript byte limit before parsing supplied DOTe snapshots, while preserving the cue-line limit.
+
 - Apply the local transcript byte limit before decoding supplied raw Whisper snapshots.
 
 - Preserve transcription and restore errors when episode lock release also fails, and warn separately about release failures after successful operations.
