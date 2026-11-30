@@ -3,6 +3,8 @@ Unreleased
 
 ### Fixes
 
+- Reject incomplete writes while streaming combined DOTe JSON and preserve any previous output.
+
 - Preserve the original directory fsync failure when closing the descriptor also fails, and warn on a close failure after successful fsync.
 
 - Reject nonfinite numbers anywhere in MLX results before publishing, preserving any previous transcript.

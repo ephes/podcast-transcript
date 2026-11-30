@@ -886,6 +886,35 @@ def test_short_streaming_write_preserves_previous_export(
     assert sorted(tmp_path.iterdir()) == [source, output]
 
 
+def test_short_streaming_write_preserves_previous_combined_dote(
+    tmp_path, fail_staged_text_write
+):
+    first = _write_dote(
+        tmp_path / "first.dote.json",
+        [("00:00:00,000", "00:00:01,000", "first")],
+    )
+    second = _write_dote(
+        tmp_path / "second.dote.json",
+        [("00:00:00,000", "00:00:01,000", "café")],
+    )
+    output = tmp_path / "combined.dote.json"
+    combined = json.loads(first.read_bytes())
+    shifted = json.loads(second.read_bytes())["lines"][0]
+    shifted.update(startTime="00:00:01,000", endTime="00:00:02,000")
+    combined["lines"].append(shifted)
+
+    combine_dote_chunks([first, second], output, [1, 1])
+    previous = json.dumps(combined).encode("utf-8")
+    assert output.read_bytes() == previous
+
+    fail_staged_text_write(output, successful_writes=5, short_write=True)
+    with pytest.raises(OSError, match="Incomplete output write"):
+        combine_dote_chunks([first, second], output, [1, 1])
+
+    assert output.read_bytes() == previous
+    assert set(tmp_path.iterdir()) == {first, second, output}
+
+
 def test_webvtt_preserves_literal_text_in_one_cue(tmp_path):
     from html import unescape
     from podcast_transcript.single_track import convert_to_webvtt

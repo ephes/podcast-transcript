@@ -397,8 +397,9 @@ def combine_dote_chunks(
     validate_dote(combined)
     # Avoid a second episode-sized joined string after admission.
     with atomic_output(output_path) as temporary:
-        with temporary.open("w", encoding="utf-8") as target:
-            json.dump(combined, target)
+        with temporary.open("x", encoding="utf-8") as target:
+            for piece in json.JSONEncoder().iterencode(combined):
+                write_complete(target.write, piece)
 
 
 class _ExportCue(NamedTuple):
