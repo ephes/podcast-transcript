@@ -698,6 +698,8 @@ completion. A startup overrun is detected once process creation returns, and
 results are accepted only within the deadline.
 If a pipe reader cannot be set up or started, cleanup stops and reaps the owned
 command and reports the original setup error.
+Pipe read and close failures stop capture with a bounded diagnostic for the first
+fault. If the capture deadline has expired, the timeout takes precedence.
 
 MLX inference runs in a separate worker process owned by the CLI, so the CLI process never imports
 `mlx_whisper`. The worker loads only the standard library and `mlx_whisper` (not the CLI settings),

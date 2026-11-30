@@ -158,6 +158,53 @@ def test_capture_retires_child_when_drain_worker_construction_fails(
     assert retire_before_exit == [True]
 
 
+@pytest.mark.parametrize(
+    "read_fails, deadline_elapsed, diagnostic",
+    [
+        (False, False, r"output could not be read \(pipe close failed\)$"),
+        (True, False, "output could not be read$"),
+        (False, True, "timed out after 10 seconds:"),
+    ],
+    ids=["close", "read-before-close", "timeout-before-close-fault"],
+)
+@pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
+def test_capture_reports_pipe_close_faults(
+    monkeypatch, read_fails, deadline_elapsed, diagnostic
+):
+    monotonic = time.monotonic
+    popen = subprocess.Popen
+    expired = threading.Event()
+
+    class FailingPipe(BytesIO):
+        def read(self, size=-1):
+            if read_fails:
+                raise OSError("synthetic pipe read failure")
+            return super().read(size)
+
+        def close(self):
+            if not self.closed:
+                super().close()
+                if deadline_elapsed:
+                    expired.set()
+                raise OSError("synthetic pipe close failure")
+
+    def launch(*args, **kwargs):
+        process = popen(*args, **kwargs)
+        process.stdout.close()
+        process.stdout = FailingPipe(b"complete stdout")
+        return process
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(
+        time, "monotonic", lambda: monotonic() + (20 if expired.is_set() else 0)
+    )
+
+    with pytest.raises(RuntimeError, match=f"synthetic {diagnostic}"):
+        safe_io.capture_checked(
+            [sys.executable, "-c", "pass"], description="synthetic", timeout=10
+        )
+
+
 @pytest.mark.parametrize("interrupt", [False, True])
 def test_media_abort_kills_owned_child_tree_and_preserves_output(
     tmp_path, monkeypatch, interrupt

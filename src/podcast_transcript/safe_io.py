@@ -453,7 +453,7 @@ def capture_checked(
     overflow = threading.Event()
     stop = threading.Event()
     truncated = threading.Event()
-    failures: list[BaseException] = []
+    failures: list[str] = []
 
     def diagnostic_tail():
         text = bytes(buffers[1][-STDERR_TAIL_CHARS:]).decode("utf-8", errors="replace")
@@ -477,11 +477,15 @@ def capture_checked(
                     buffer.extend(block[:remaining])
                     if len(block) > remaining:
                         overflow.set()
-        except OSError as exc:
+        except OSError:
             if not stop.is_set():
-                failures.append(exc)
+                failures.append("output could not be read")
         finally:
-            stream.close()
+            try:
+                stream.close()
+            except OSError:
+                if not stop.is_set():
+                    failures.append("output could not be read (pipe close failed)")
 
     threads: list[threading.Thread] = []
     deadline = time.monotonic() + timeout
@@ -529,7 +533,9 @@ def capture_checked(
             if overflow.is_set():
                 raise RuntimeError(f"{description} output exceeded byte limit")
             if failures:
-                raise RuntimeError(f"{description} output could not be read")
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                raise RuntimeError(f"{description} {failures[0]}")
             if os.name == "posix":
                 # Observe exit without consuming the leader's identity. Even a
                 # successful leader can leave pipe-detached children in its group.

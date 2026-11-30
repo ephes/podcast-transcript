@@ -3,6 +3,8 @@ Unreleased
 
 ### Fixes
 
+- Report capture pipe close failures, preserving the first pipe fault and the timeout priority.
+
 - Stop and reap owned subprocesses when a capture drain worker cannot be constructed or started, preserving the setup error.
 
 - Reject standalone Podlove, WebVTT and plaintext export destinations that refer to the DOTe source.
