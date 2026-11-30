@@ -41,7 +41,7 @@ def _warn_cleanup_failure(message: str) -> None:
 
 
 class PublicationUncertainError(OSError):
-    """The replacement became visible, and a directory sync failed."""
+    """The replacement became visible, and the destination directory sync failed."""
 
     def __init__(self, target: Path, directory: Path) -> None:
         self.target = target
@@ -75,8 +75,9 @@ def atomic_output(path: Path) -> Iterator[Path]:
 
     The destination directory entry is synced before staging. Errors before rename
     leave ``path`` untouched. A missing temporary file
-    raises ``RuntimeError``. A directory sync failure after rename raises
-    ``PublicationUncertainError`` with the new output already visible at ``path``.
+    raises ``RuntimeError``. A destination directory sync failure after rename
+    raises ``PublicationUncertainError`` with the new output already visible at
+    ``path``. A failure syncing the retired staging name is logged separately.
     """
     private_mkdir(path.parent)
     # Tools may create their output with ambient permissions. A private staging
@@ -130,7 +131,9 @@ def durable_replace(source: Path, target: Path) -> None:
     A symlink's target must already be durable. Never open a staged symlink:
     short-audio links are relative to their final parent, not the staging one.
 
-    Raise ``PublicationUncertainError`` if a directory sync fails after rename.
+    Raise ``PublicationUncertainError`` if the destination directory sync fails
+    after rename. Once it succeeds, report a separate source directory sync
+    failure as a cleanup warning.
     """
     staged = source.lstat()
     generation = file_generation(staged)
@@ -161,14 +164,18 @@ def durable_replace(source: Path, target: Path) -> None:
                 _warn_cleanup_failure(
                     "Could not close the staged publication descriptor."
                 )
-    directory = target.parent
     try:
-        sync_directory(directory)
-        if source.parent != directory:
-            directory = source.parent
-            sync_directory(directory)
+        sync_directory(target.parent)
     except OSError as exc:
-        raise PublicationUncertainError(target, directory) from exc
+        raise PublicationUncertainError(target, target.parent) from exc
+    if source.parent != target.parent:
+        try:
+            sync_directory(source.parent)
+        except OSError:
+            _warn_cleanup_failure(
+                f"Output is durable at {target}. Retirement of staged file {source} "
+                f"is uncertain after directory sync failed for {source.parent}."
+            )
 
 
 def durable_unlink(path: Path) -> None:

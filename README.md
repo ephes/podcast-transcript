@@ -786,9 +786,11 @@ and reports the stream error.
 A transcript copy retains its original failure if closing the source or staged output descriptor
 also fails, even if reporting the close failure fails. A close failure after a successful read
 or write stops publication.
-If syncing either parent directory fails after the rename, the command reports that the
-replacement is visible with uncertain durability and identifies the directory whose sync
-failed. If closing the directory descriptor also fails, the original sync error remains the
+If syncing the destination directory fails after the rename, the command reports that the
+replacement is visible with uncertain durability and names the directory. Once that sync
+succeeds, a failure syncing a separate staging directory is logged as a warning about the
+old staging name. The installed output is durable and publication continues.
+If closing the directory descriptor also fails, the original sync error remains the
 cause. A close failure after successful directory fsync is logged as a warning and publication
 continues. Cache completion markers are written after their required artifacts are synced.
 If a directory sync fails after a completion marker is removed, the error names the retired

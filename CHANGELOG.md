@@ -3,6 +3,8 @@ Unreleased
 
 ### Fixes
 
+- Keep successfully synced outputs published when syncing the old staging name fails, and warn separately about uncertain stage cleanup.
+
 - Report capture pipe close failures, preserving the first pipe fault and the timeout priority.
 
 - Stop and reap owned subprocesses when a capture drain worker cannot be constructed or started, preserving the setup error.

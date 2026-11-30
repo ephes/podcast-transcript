@@ -537,9 +537,8 @@ def test_atomic_copy_input_close_failure_preserves_destination(
     assert not list(tmp_path.glob(".output-*"))
 
 
-@pytest.mark.parametrize("failed_parent", ["destination", "staging"])
 def test_atomic_output_reports_visible_output_after_directory_sync_failure(
-    tmp_path, monkeypatch, failed_parent
+    tmp_path, monkeypatch
 ):
     target = tmp_path / "result.json"
     target.write_bytes(b"previous")
@@ -554,25 +553,54 @@ def test_atomic_output_reports_visible_output_after_directory_sync_failure(
         real_sync(path)
 
     monkeypatch.setattr(safe_io, "sync_directory", sync_directory)
-    with pytest.raises(OSError) as raised:
+    with pytest.raises(safe_io.PublicationUncertainError) as raised:
         with safe_io.atomic_output(target) as stage:
-            failed_directory = (
-                target.parent if failed_parent == "destination" else stage.parent
-            )
+            failed_directory = target.parent
             stage.write_bytes(b"replacement")
 
     assert target.read_bytes() == b"replacement"
     assert not stage.parent.exists()
-    expected_syncs = [target.parent]
-    if failed_parent == "staging":
-        expected_syncs.append(stage.parent)
-    assert syncs == expected_syncs
+    assert syncs == [target.parent]
     error = raised.value
     assert "Durability is uncertain" in str(error)
-    assert isinstance(error, safe_io.PublicationUncertainError)
     assert error.target == target
     assert error.directory == failed_directory
     assert error.__cause__ is original_error
+
+
+@pytest.mark.parametrize("private_stage", [False, True], ids=["sibling", "atomic"])
+def test_stage_sync_failure_keeps_committed_output(
+    tmp_path, monkeypatch, caplog, private_stage
+):
+    destination = tmp_path / "destination"
+    destination.mkdir()
+    target = destination / "result.json"
+    target.write_bytes(b"previous")
+    real_sync = safe_io.sync_directory
+    syncs = []
+
+    def sync_directory(path):
+        syncs.append(path)
+        if path == stage.parent:
+            raise OSError("synthetic stage sync failure")
+        real_sync(path)
+
+    monkeypatch.setattr(safe_io, "sync_directory", sync_directory)
+    if private_stage:
+        with safe_io.atomic_output(target) as stage:
+            stage.write_bytes(b"replacement")
+    else:
+        staging = tmp_path / "staging"
+        staging.mkdir()
+        stage = staging / "staged.json"
+        stage.write_bytes(b"replacement")
+        safe_io.durable_replace(stage, target)
+
+    assert syncs == [destination, stage.parent]
+    assert target.read_bytes() == b"replacement"
+    assert not stage.exists()
+    assert f"Output is durable at {target}" in caplog.text
+    assert f"Retirement of staged file {stage} is uncertain" in caplog.text
 
 
 @pytest.mark.parametrize(
