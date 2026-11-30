@@ -483,6 +483,7 @@ def capture_checked(
         finally:
             stream.close()
 
+    threads: list[threading.Thread] = []
     deadline = time.monotonic() + timeout
     with subprocess.Popen(
         cmd,
@@ -493,23 +494,25 @@ def capture_checked(
         start_new_session=os.name == "posix",
         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
     ) as process:
-        threads = [
-            threading.Thread(
-                target=drain, args=(stream, buffer, limit, keep_tail), daemon=True
-            )
+        try:
+            if time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(cmd, timeout)
             for stream, buffer, limit, keep_tail in zip(
                 (process.stdout, process.stderr),
                 buffers,
                 (stdout_limit, stderr_limit),
                 (False, stderr_tail),
-            )
-            if stream is not None
-        ]
-        try:
-            if time.monotonic() >= deadline:
-                raise subprocess.TimeoutExpired(cmd, timeout)
-            for thread in threads:
-                thread.start()
+            ):
+                if stream is None:
+                    continue
+                thread = threading.Thread(
+                    target=drain, args=(stream, buffer, limit, keep_tail), daemon=True
+                )
+                try:
+                    thread.start()
+                finally:
+                    if thread.ident is not None:
+                        threads.append(thread)
             # Keep the leader unreaped until pipe EOF. Its PID cannot be reused
             # while cleanup may still need to signal descendants holding a pipe.
             while True:
@@ -616,8 +619,7 @@ def capture_checked(
         finally:
             stop.set()
             for thread in threads:
-                if thread.ident is not None:
-                    thread.join(timeout=0.2)
+                thread.join(timeout=0.2)
 
     if process.returncode:
         tail = diagnostic_tail()

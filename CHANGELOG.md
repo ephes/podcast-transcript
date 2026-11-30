@@ -3,6 +3,8 @@ Unreleased
 
 ### Fixes
 
+- Stop and reap owned subprocesses when a capture drain worker cannot be constructed or started, preserving the setup error.
+
 - Reject standalone Podlove, WebVTT and plaintext export destinations that refer to the DOTe source.
 
 - Reject incomplete writes while streaming combined DOTe JSON and preserve any previous output.

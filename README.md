@@ -696,6 +696,8 @@ to discard stdout. In stderr-tail mode, only the last bytes within the stderr
 budget are retained. One elapsed deadline covers process startup, pipe reads and
 completion. A startup overrun is detected once process creation returns, and
 results are accepted only within the deadline.
+If a pipe reader cannot be set up or started, cleanup stops and reaps the owned
+command and reports the original setup error.
 
 MLX inference runs in a separate worker process owned by the CLI, so the CLI process never imports
 `mlx_whisper`. The worker loads only the standard library and `mlx_whisper` (not the CLI settings),

@@ -120,6 +120,44 @@ def test_command_cleanup_preserves_timeout(mocker, failing_cleanup_log):
     assert failing_cleanup_log == ["Could not complete owned command tree cleanup."]
 
 
+@pytest.mark.parametrize("failed_worker", [1, 2])
+def test_capture_retires_child_when_drain_worker_construction_fails(
+    monkeypatch, failed_worker
+):
+    retire_before_exit = []
+
+    class BoundedExitPopen(subprocess.Popen):
+        def __exit__(self, *args):
+            retire_before_exit.append(self.returncode is not None)
+            if self.returncode is None:
+                self.kill()
+            return super().__exit__(*args)
+
+    construct_thread = threading.Thread
+    constructor_error = RuntimeError("synthetic thread constructor failure")
+    attempts = 0
+
+    def construct_drain_worker(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == failed_worker:
+            raise constructor_error
+        return construct_thread(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", BoundedExitPopen)
+    monkeypatch.setattr(threading, "Thread", construct_drain_worker)
+
+    with pytest.raises(RuntimeError) as raised:
+        safe_io.capture_checked(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            description="synthetic",
+            timeout=10,
+        )
+
+    assert raised.value is constructor_error
+    assert retire_before_exit == [True]
+
+
 @pytest.mark.parametrize("interrupt", [False, True])
 def test_media_abort_kills_owned_child_tree_and_preserves_output(
     tmp_path, monkeypatch, interrupt
