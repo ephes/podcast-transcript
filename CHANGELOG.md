@@ -3,6 +3,8 @@ Unreleased
 
 ### Fixes
 
+- Apply the local transcript byte limit before decoding supplied raw Whisper snapshots.
+
 - Preserve transcription and restore errors when episode lock release also fails, and warn separately about release failures after successful operations.
 
 - Keep successfully synced outputs published when syncing the old staging name fails, and warn separately about uncertain stage cleanup.

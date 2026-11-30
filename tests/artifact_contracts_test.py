@@ -490,6 +490,34 @@ def test_malformed_cache_errors_name_files(tmp_path):
             load(path)
 
 
+def test_whisper_admits_supplied_snapshot_before_decoding(tmp_path, monkeypatch):
+    path = tmp_path / "raw.json"
+    snapshot = b'{"segments":[]}'
+    monkeypatch.setattr(
+        transcript_validation, "LOCAL_TRANSCRIPT_MAX_BYTES", len(snapshot)
+    )
+    load = transcript_validation.load_whisper_transcript
+    path.write_bytes(snapshot)
+    expected = load(path)
+
+    oversized = snapshot + b" "
+    path.write_bytes(oversized)
+    with pytest.raises(
+        ValueError, match=r"Raw transcript \(chunk\.json\).*byte limit"
+    ) as file_error:
+        load(path, name="chunk.json")
+    path.unlink()
+    assert load(path, snapshot=snapshot) == expected
+
+    class UndecodableSnapshot(bytes):
+        def decode(self, *args, **kwargs):
+            pytest.fail("oversized snapshot reached decoding")
+
+    with pytest.raises(ValueError) as snapshot_error:
+        load(path, name="chunk.json", snapshot=UndecodableSnapshot(oversized))
+    assert str(snapshot_error.value) == str(file_error.value)
+
+
 def test_cached_raw_transcript_refuses_symlink(tmp_path):
     target = tmp_path / "other.json"
     target.write_bytes(b'{"segments":[]}')

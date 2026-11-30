@@ -85,13 +85,17 @@ def validate_whisper_transcript(data: object) -> None:
     validate_segments(data.get("segments"))
 
 
-def _read_transcript(path: Path, kind: str, *, name: str | None = None) -> bytes:
+def _read_transcript(
+    path: Path, kind: str, *, name: str | None = None, snapshot: bytes | None = None
+) -> bytes:
+    description = f"{kind} ({name or path.name})"
+    limit = LOCAL_TRANSCRIPT_MAX_BYTES
+    if snapshot is not None:
+        if len(snapshot) > limit:
+            raise ValueError(f"{description} exceeded byte limit ({limit} bytes).")
+        return snapshot
     try:
-        return read_regular_bounded(
-            path,
-            limit=LOCAL_TRANSCRIPT_MAX_BYTES,
-            description=f"{kind} ({name or path.name})",
-        )
+        return read_regular_bounded(path, limit=limit, description=description)
     except RuntimeError as exc:
         raise ValueError(str(exc)) from None
 
@@ -105,8 +109,7 @@ def load_whisper_transcript(
 ) -> dict:
     """Load raw Whisper JSON; ``name`` labels errors and ``cached`` picks the hint."""
     name = name or path.name
-    if snapshot is None:
-        snapshot = _read_transcript(path, "Raw transcript", name=name)
+    snapshot = _read_transcript(path, "Raw transcript", name=name, snapshot=snapshot)
     hint = (
         "remove the cached raw chunk and retry"
         if cached
