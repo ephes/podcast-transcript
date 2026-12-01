@@ -436,3 +436,49 @@ def test_probe_parent_exit_keeps_identity_until_pipe_cleanup(monkeypatch, captur
         run = safe_io.capture_checked if capture else safe_io.run_checked
         run(["synthetic-probe"], description="synthetic probe", timeout=0.05)
     assert cleaned.is_set()
+
+
+@pytest.mark.parametrize(
+    ("limit", "size"), [(7, 6), (7, 7), (7, 8), (128 * 1024, 4 * 1024 * 1024)]
+)
+def test_stderr_tail_preserves_split_utf8_with_bounded_copy_work(
+    monkeypatch, mocker, limit, size
+):
+    payload = b"\xc3\xa9" + b"x" * (size - 2)
+
+    class SplitPipe(BytesIO):
+        def read(self, size):
+            # Put the two bytes of the first character in distinct blocks.
+            return super().read(1 if self.tell() == 0 else size)
+
+    copied = 0
+
+    class MeasuredBuffer(bytearray):
+        def __add__(self, block):
+            nonlocal copied
+            copied += len(self) + len(block)
+            return super().__add__(block)
+
+    monkeypatch.setattr(safe_io, "bytearray", MeasuredBuffer, raising=False)
+    process = mocker.MagicMock(stdout=None, stderr=SplitPipe(payload), returncode=7)
+    process.__enter__.return_value = process
+    mocker.patch.object(subprocess, "Popen", return_value=process)
+    monkeypatch.setattr(safe_io, "os", SimpleNamespace(name="nt"))
+
+    with pytest.raises(RuntimeError) as raised:
+        safe_io.capture_checked(
+            ["synthetic"],
+            description="synthetic",
+            timeout=10,
+            stdout_limit=None,
+            stderr_limit=limit,
+            stderr_tail=True,
+        )
+
+    retained = payload[-min(limit, safe_io.STDERR_TAIL_CHARS) :]
+    marker = "[stderr truncated]\n" if size > limit else ""
+    assert str(raised.value) == (
+        f"synthetic failed with exit code 7: {marker}"
+        + retained.decode("utf-8", errors="replace")
+    )
+    assert copied <= 2 * size

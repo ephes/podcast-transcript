@@ -3,6 +3,8 @@ Unreleased
 
 ### Fixes
 
+- Retain stderr tails in blocks so long subprocess output avoids repeatedly copying the retained buffer.
+
 - Stop transcript copies after the first byte beyond the admitted source size and preserve the previous destination.
 
 - Apply the local transcript byte limit before parsing supplied DOTe snapshots, while preserving the cue-line limit.

@@ -17,6 +17,7 @@ import stat
 import subprocess
 import tempfile
 
+from collections import deque
 from collections.abc import Callable, Iterator, Generator
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
@@ -456,28 +457,55 @@ def capture_checked(
             raise RuntimeError(f"{description} reached output byte limit")
 
     buffers = [bytearray(), bytearray()]
+    tail_blocks: deque[bytes | memoryview] = deque()
+    tail_lock = threading.Lock()
     overflow = threading.Event()
     stop = threading.Event()
     truncated = threading.Event()
     failures: list[str] = []
 
     def diagnostic_tail():
-        text = bytes(buffers[1][-STDERR_TAIL_CHARS:]).decode("utf-8", errors="replace")
+        if stderr_tail:
+            # Timeout can read diagnostics while the drain thread is still active.
+            with tail_lock:
+                remaining = STDERR_TAIL_CHARS
+                parts = []
+                for block in reversed(tail_blocks):
+                    parts.append(memoryview(block)[-remaining:])
+                    remaining -= len(parts[-1])
+                    if remaining == 0:
+                        break
+                raw = b"".join(reversed(parts))
+        else:
+            raw = bytes(buffers[1][-STDERR_TAIL_CHARS:])
+        text = raw.decode("utf-8", errors="replace")
         lines = text.strip().splitlines()
         dropped = truncated.is_set() or len(lines) > STDERR_TAIL_LINES
         text = "\n".join(lines[-STDERR_TAIL_LINES:])
         return ("[stderr truncated]\n" if dropped else "") + text
 
     def drain(stream, buffer, limit, keep_tail):
+        retained = 0
         try:
             while not stop.is_set():
                 block = stream.read(8192)
                 if not block:
                     break
                 if keep_tail:
-                    if len(buffer) + len(block) > limit:
-                        truncated.set()
-                    buffer[:] = (buffer + block)[-limit:]
+                    with tail_lock:
+                        tail_blocks.append(block)
+                        retained += len(block)
+                        if retained > limit:
+                            truncated.set()
+                        while retained > limit:
+                            oldest = tail_blocks[0]
+                            excess = retained - limit
+                            if len(oldest) <= excess:
+                                tail_blocks.popleft()
+                                retained -= len(oldest)
+                            else:
+                                tail_blocks[0] = memoryview(oldest)[excess:]
+                                retained = limit
                 else:
                     remaining = limit - len(buffer)
                     buffer.extend(block[:remaining])
