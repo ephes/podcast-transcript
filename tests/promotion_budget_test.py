@@ -284,3 +284,62 @@ def test_promotion_refuses_file_changes_during_backup(episode, monkeypatch, arti
         (store.podcast_dir / path).read_bytes() == data
         for path, data in previous.items()
     )
+
+
+@pytest.mark.parametrize("relative", ["chunks/chunk_000.json", "cache.json"])
+def test_promotion_refuses_staged_file_edits_during_backup(
+    episode, monkeypatch, relative
+):
+    store, previous = episode
+    single_track.transcribe(store.url, RecordingBackend("second", "second"))
+    recovery = store.podcast_dir / ".previous-transcripts"
+    current = {path: (store.podcast_dir / path).read_bytes() for path in previous}
+    backup = {path: path.read_bytes() for path in recovery.rglob("*") if path.is_file()}
+    copy = single_track.copy_file_atomic
+
+    def edit_during_backup(source, target, **kwargs):
+        copy(source, target, **kwargs)
+        if source == store.output_path(".dote.json") and target.parent.name.startswith(
+            ".backup-"
+        ):
+            staged = next(store.podcast_dir.glob(".replacement-*")) / relative
+            data = staged.read_bytes()
+            assert b"third" in data
+            staged.write_bytes(data.replace(b"third", b"edits"))
+
+    monkeypatch.setattr(single_track, "copy_file_atomic", edit_during_backup)
+    with pytest.raises(
+        RuntimeError, match="Staged transcript source changed during backup"
+    ):
+        single_track.transcribe(store.url, RecordingBackend("third", "third"))
+
+    assert {
+        path: (store.podcast_dir / path).read_bytes() for path in previous
+    } == current
+    assert {
+        path: path.read_bytes() for path in recovery.rglob("*") if path.is_file()
+    } == backup
+
+
+def test_promotion_pins_staged_files_until_each_copy(episode, monkeypatch):
+    store, previous = episode
+    raw = store.episode_chunks_dir / "chunk_000.json"
+    copy = single_track.copy_file_atomic
+
+    def edit_just_before_copy(source, target, **kwargs):
+        if target == raw:
+            data = source.read_bytes()
+            assert b"new" in data
+            source.write_bytes(data.replace(b"new", b"bad"))
+        copy(source, target, **kwargs)
+
+    monkeypatch.setattr(single_track, "copy_file_atomic", edit_just_before_copy)
+    with pytest.raises(OSError, match="Transcript source changed before read"):
+        single_track.transcribe(store.url, RecordingBackend("new", "new"))
+
+    assert raw.read_bytes() == previous[raw.relative_to(store.podcast_dir)]
+    assert not store.cache_metadata_path.exists()
+    recovery = store.podcast_dir / ".previous-transcripts"
+    assert all(
+        (recovery / path).read_bytes() == data for path, data in previous.items()
+    )

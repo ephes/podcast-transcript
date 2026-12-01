@@ -1037,6 +1037,20 @@ def _promote_transcripts(
         path: _transcript_file_generation(path, budget)
         for path in [*old_files, audio.cache_metadata_path]
     }
+    staged_generations = {
+        path: _transcript_file_generation(path, budget)
+        for path in [*new_files, staged.cache_metadata_path]
+    }
+
+    def check_staged_generations() -> None:
+        if new_generation != _chunk_directory_generation(staged):
+            raise RuntimeError("Transcript inventory changed during backup; retry.")
+        for path, generation in staged_generations.items():
+            if _transcript_file_generation(path, budget) != generation:
+                raise RuntimeError(
+                    "Staged transcript source changed during backup; retry."
+                )
+
     # Keep a durable recovery copy before touching any currently published file.
     recovery = audio.podcast_dir / ".previous-transcripts"
     with tempfile.TemporaryDirectory(
@@ -1067,18 +1081,23 @@ def _promote_transcripts(
         for path, generation in old_file_generations.items():
             if _transcript_file_generation(path, budget) != generation:
                 raise RuntimeError("Transcript source changed during backup; retry.")
-        if old_generation != _chunk_directory_generation(
-            audio
-        ) or new_generation != _chunk_directory_generation(staged):
+        if old_generation != _chunk_directory_generation(audio):
             raise RuntimeError("Transcript inventory changed during backup; retry.")
+        check_staged_generations()
         budget.check()
         if recovery.exists():
             shutil.rmtree(recovery)
         os.replace(backup, recovery)
         sync_directory(audio.podcast_dir)
 
+    check_staged_generations()
     _publish_transcripts(
-        audio, staged, new_files=new_files, old_files=old_files, budget=budget
+        audio,
+        staged,
+        new_files=new_files,
+        old_files=old_files,
+        budget=budget,
+        expected_generations=staged_generations,
     )
 
 
@@ -1089,6 +1108,7 @@ def _publish_transcripts(
     new_files: list[Path],
     old_files: list[Path],
     budget: TranscriptWorkBudget,
+    expected_generations: dict[Path, tuple[int, ...]] | None = None,
 ) -> None:
     # Metadata is the completion claim: a partial multi-file promotion must never
     # make either old or mixed bytes reusable as the replacement generation.
@@ -1097,15 +1117,21 @@ def _publish_transcripts(
     targets = {
         audio.podcast_dir / path.relative_to(staged.podcast_dir) for path in new_files
     }
+    generations = expected_generations or {}
     for path in new_files:
         target = audio.podcast_dir / path.relative_to(staged.podcast_dir)
-        copy_file_atomic(path, target, budget=budget)
+        copy_file_atomic(
+            path, target, budget=budget, expected_generation=generations.get(path)
+        )
     for stale in old_files:
         budget.check()
         if stale not in targets:
             durable_unlink(stale)
     copy_file_atomic(
-        staged.cache_metadata_path, audio.cache_metadata_path, budget=budget
+        staged.cache_metadata_path,
+        audio.cache_metadata_path,
+        budget=budget,
+        expected_generation=generations.get(staged.cache_metadata_path),
     )
 
 

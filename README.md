@@ -458,11 +458,13 @@ before starting replacement inference. The published transcripts, cache marker a
 existing recovery copy are preserved.
 Settings replacement scans the current and staged transcript inventories once for promotion
 and reuses those lists for publication. It records file identities, sizes and modification and
-change times for all published exports, chunk transcripts and `cache.json`. Each backup copy must
-read the recorded generation. Before replacing recovery, promotion rechecks those files and both
-chunk directory generations. A detected change stops promotion before it writes public transcripts
-or replaces the previous recovery copy. The episode lock coordinates running commands. Avoid editing
-the episode or private staging while promotion is active.
+change times for published and staged exports, chunk transcripts and `cache.json`. Before replacing
+recovery, promotion rechecks those files and both chunk directory generations. It rechecks the
+staged generation again before retiring the public `cache.json`. Each backup and promotion copy must
+read its recorded file generation. An edit caught during backup preserves the public generation,
+and an edit caught during copying prevents the new completion marker from being published.
+The episode lock coordinates running commands. Avoid editing the episode or private staging
+while promotion is active.
 Inventories are bounded before sorting; growing files count against the same byte limit.
 Time is checked around reads/writes and at EOF; filesystem operations must return for
 checks to run. Refusal while preparing a backup leaves current transcripts and the prior

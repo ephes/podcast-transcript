@@ -3,6 +3,8 @@ Unreleased
 
 ### Fixes
 
+- Pin staged transcript files and cache metadata through backup and publication to refuse concurrent edits.
+
 - Retain stderr tails in blocks so long subprocess output avoids repeatedly copying the retained buffer.
 
 - Stop transcript copies after the first byte beyond the admitted source size and preserve the previous destination.
