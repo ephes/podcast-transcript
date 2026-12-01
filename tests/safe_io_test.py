@@ -403,3 +403,39 @@ def test_copy_refuses_source_rewritten_between_blocks(tmp_path, monkeypatch):
     assert rewritten
     assert target.read_bytes() == b"previous completed transcript"
     assert not list(tmp_path.glob(".output-*"))
+
+
+@pytest.mark.parametrize("use_budget", [False, True])
+def test_copy_stops_after_first_byte_beyond_admitted_size(
+    tmp_path, monkeypatch, use_budget
+):
+    source, target = tmp_path / "source", tmp_path / "target"
+    original = b"abcdefghij"
+    source.write_bytes(original)
+    target.write_bytes(b"previous")
+    budget = safe_io.TranscriptWorkBudget() if use_budget else None
+    read, write = os.read, os.write
+    reads, writes = [], []
+
+    def read_then_grow(descriptor, size):
+        block = read(descriptor, size)
+        reads.append(len(block))
+        if len(reads) == 1:
+            with source.open("ab") as stream:
+                stream.write(b"x" * 100)
+        return block
+
+    def record_write(descriptor, data):
+        writes.extend(data)
+        return write(descriptor, data)
+
+    monkeypatch.setattr(safe_io, "COPY_BUFFER_BYTES", 4)
+    monkeypatch.setattr(os, "read", read_then_grow)
+    monkeypatch.setattr(os, "write", record_write)
+    with pytest.raises(OSError, match="changed during read"):
+        safe_io.copy_file_atomic(source, target, budget=budget)
+
+    assert reads == [4, 4, 3]
+    assert bytes(writes) == original[:8]
+    assert target.read_bytes() == b"previous"
+    assert not list(tmp_path.glob(".output-*"))

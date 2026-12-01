@@ -304,19 +304,18 @@ def regular_file_blocks(
             raise OSError("Transcript source changed before read.")
         consumed = 0
         while True:
+            size = min(COPY_BUFFER_BYTES, before.st_size - consumed + 1)
             if budget is not None:
                 budget.check()
-            size = (
-                COPY_BUFFER_BYTES
-                if budget is None
-                else min(COPY_BUFFER_BYTES, budget.remaining + 1)
-            )
+                size = min(size, budget.remaining + 1)
             block = os.read(descriptor, size)
             if budget is not None:
                 budget.charge(len(block))
             if not block:
                 break
             consumed += len(block)
+            if consumed > before.st_size:
+                raise OSError("Transcript source changed during read.")
             yield block
         if (
             file_generation(before) != file_generation(os.fstat(descriptor))

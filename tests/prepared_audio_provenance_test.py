@@ -71,14 +71,18 @@ def test_audio_hash_refusal_preserves_public_and_recovery(episode, monkeypatch, 
                     assert len(block) <= 1024 * 1024
                     if path == store.resampled_episode_path and not grown:
                         grown.append(path)
-                        # Cross the aggregate limit before the source's EOF check.
+                        # Grow beyond the admitted size and the aggregate limit.
                         with path.open("ab") as out:
                             out.write(b"x" * (size - path.stat().st_size + 1))
                     yield block
 
             monkeypatch.setattr(single_track, "regular_file_blocks", grow)
-    with pytest.raises(RuntimeError, match="hashing exceeded"):
-        single_track.restore_last_success(store.url)
+    if budget == "growth":
+        with pytest.raises(OSError, match="Transcript source changed during read"):
+            single_track.restore_last_success(store.url)
+    else:
+        with pytest.raises(RuntimeError, match="hashing exceeded"):
+            single_track.restore_last_success(store.url)
     assert all(p.read_bytes() == value for p, value in before.items())
 
 

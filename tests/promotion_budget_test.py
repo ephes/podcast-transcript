@@ -124,7 +124,9 @@ def test_promotion_refuses_inventory_changes_during_backup(
     )
 
 
-def test_growing_backup_stops_and_preserves_previous_recovery(episode, monkeypatch):
+def test_growing_backup_stops_at_admitted_size_and_preserves_previous_recovery(
+    episode, monkeypatch
+):
     store, _ = episode
     single_track.transcribe(store.url, RecordingBackend("second", "second"))
     recovery = store.podcast_dir / ".previous-transcripts"
@@ -135,12 +137,12 @@ def test_growing_backup_stops_and_preserves_previous_recovery(episode, monkeypat
     }
     copy = single_track.copy_file_atomic
     read = os.read
-    target_inode = store.output_path(".txt").stat().st_ino
+    target_info = store.output_path(".txt").stat()
     reads = []
     monkeypatch.setattr(safe_io, "TRANSCRIPT_WORK_MAX_BYTES", 16 * 1024, raising=False)
 
     def growing(fd, size):
-        if os.fstat(fd).st_ino == target_inode:
+        if os.fstat(fd).st_ino == target_info.st_ino:
             reads.append(size)
             if len(reads) > 20:
                 pytest.fail("unbounded growing backup read")
@@ -154,9 +156,9 @@ def test_growing_backup_stops_and_preserves_previous_recovery(episode, monkeypat
             return copy(source, target, **kwargs)
 
     monkeypatch.setattr(single_track, "copy_file_atomic", copy_growing)
-    with pytest.raises(RuntimeError, match="Transcript work.*byte"):
+    with pytest.raises(OSError, match="Transcript source changed during read"):
         single_track.transcribe(store.url, RecordingBackend("third", "third"))
-    assert reads and len(reads) <= 17
+    assert reads == [target_info.st_size + 1]
     assert all(p.read_bytes() == data for p, data in current.items())
     assert all(p.read_bytes() == data for p, data in old_recovery.items())
     assert not list(store.podcast_dir.glob(".backup-*"))
@@ -221,20 +223,19 @@ def test_backup_hash_and_copy_share_byte_budget(episode, monkeypatch):
 
 def test_standalone_marker_digest_has_finite_work(tmp_path, monkeypatch):
     path = tmp_path / "source.json"
-    path.write_bytes(b"{}")
+    path.write_bytes(b'{"synthetic": true}')
     reads = []
+    read = os.read
     monkeypatch.setattr(safe_io, "TRANSCRIPT_WORK_MAX_BYTES", 4)
 
-    def growing(fd, size):
+    def short_read(fd, size):
         reads.append(size)
-        if len(reads) > 6:
-            pytest.fail("unbounded marker digest")
-        return b"x"
+        return read(fd, 1)
 
-    monkeypatch.setattr(os, "read", growing)
+    monkeypatch.setattr(os, "read", short_read)
     with pytest.raises(RuntimeError, match="Transcript work.*byte"):
         single_track._file_digest(path)
-    assert len(reads) == 5
+    assert reads == [5, 4, 3, 2, 1]
 
 
 @pytest.mark.parametrize(
