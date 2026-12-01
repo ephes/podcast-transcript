@@ -485,7 +485,8 @@ Use the same source string and `TRANSCRIPT_DIR` as the interrupted run; the sour
 be available. Restore holds the episode lock, verifies the backup's exact inventory/byte digest,
 copies it to private owned staging, rechecks the copied inventory digest, validates the staged
 transcript schemas and checks the current source/chunk completion markers against
-the recorded audio generation. Restore uses the admitted DOTe transcript to regenerate Podlove,
+the recorded audio generation. Native `*.whisper-cpp.json` chunks must pass the same
+64 MiB limit and schema checks as fresh whisper-cli output. Restore uses the admitted DOTe transcript to regenerate Podlove,
 WebVTT and plaintext in staging with the same exporters as a new transcription. It publishes
 those exports alongside DOTe and the backed-up chunk transcripts, removes stale transcript files,
 and publishes the original `cache.json` bytes last. The recovery copy stays available for another

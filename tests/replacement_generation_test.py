@@ -621,3 +621,45 @@ def test_restore_regenerates_derivatives_from_admitted_dote(
         path: path.read_bytes() for path in recovery.rglob("*") if path.is_file()
     } == evidence
     assert not list(store.podcast_dir.glob(".replacement-*"))
+
+
+@pytest.mark.parametrize("seek", [-1, 0], ids=["invalid-native", "valid-native"])
+def test_restore_admits_native_whisper_before_publication(episode, seek):
+    store, previous = episode
+    native = store.episode_chunks_dir / "chunk_000.whisper-cpp.json"
+    payload = json.dumps(
+        {
+            "transcription": [
+                {
+                    "offsets": {"from": seek, "to": 1000},
+                    "timestamps": {"from": "00:00:00,000", "to": "00:00:01,000"},
+                    "text": "old transcript",
+                }
+            ]
+        }
+    ).encode()
+    native.write_bytes(payload)
+    single_track.transcribe(store.url, RecordingBackend("new", "new transcript"))
+    assert not native.exists()
+    recovery = store.podcast_dir / ".previous-transcripts"
+    backup = {path: path.read_bytes() for path in recovery.rglob("*") if path.is_file()}
+    assert backup[recovery / native.relative_to(store.podcast_dir)] == payload
+    public = {path: (store.podcast_dir / path).read_bytes() for path in previous}
+
+    if seek < 0:
+        with pytest.raises(ValueError, match="Invalid native transcript"):
+            single_track.restore_last_success(store.url)
+        assert not native.exists()
+        assert {
+            path: (store.podcast_dir / path).read_bytes() for path in public
+        } == public
+    else:
+        single_track.restore_last_success(store.url)
+        assert native.read_bytes() == payload
+        assert {
+            path: (store.podcast_dir / path).read_bytes() for path in previous
+        } == previous
+
+    assert {
+        path: path.read_bytes() for path in recovery.rglob("*") if path.is_file()
+    } == backup

@@ -747,12 +747,15 @@ def restore_last_success(url: str) -> dict[str, Path]:
             cues = _load_export_cues(snapshot.output_path(".dote.json"))
             snapshot_files = _transcript_files(snapshot, budget=budget)
             for path in snapshot_files:
+                budget.check()
                 if path.parent == snapshot.episode_chunks_dir:
                     if path.name.endswith(".dote.json"):
                         load_dote(path)
                     elif path.name.endswith(".dote.receipt.json"):
                         load_control_json(path, expected_type=dict)
-                    elif not path.name.endswith(".whisper-cpp.json"):
+                    elif path.name.endswith(".whisper-cpp.json"):
+                        WhisperCpp.read_native_transcript(path)
+                    else:
                         load_whisper_transcript(path)
             # Legacy backups can contain readable derivatives from a different
             # generation. Publish all formats from the same admitted DOTe cues.

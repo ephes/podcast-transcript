@@ -3,6 +3,8 @@ Unreleased
 
 ### Fixes
 
+- Validate native whisper-cli chunk JSON in the owned recovery snapshot before publishing a restored transcript.
+
 - Pin staged transcript files and cache metadata through backup and publication to refuse concurrent edits.
 
 - Retain stderr tails in blocks so long subprocess output avoids repeatedly copying the retained buffer.

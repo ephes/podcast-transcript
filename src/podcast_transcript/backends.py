@@ -633,7 +633,7 @@ class WhisperCpp:
             tmp_base = tmp_json_path.with_suffix("")
             self.run_whisper_cli(input_path, tmp_base)
             try:
-                result = self._read_native_transcript(tmp_json_path)
+                result = self.read_native_transcript(tmp_json_path)
             except FileNotFoundError:
                 raise RuntimeError(
                     f"Expected output was not created: {json_path}"
@@ -698,7 +698,9 @@ class WhisperCpp:
         validate_whisper_transcript(result)
         return result
 
-    def _read_native_transcript(self, input_path: Path) -> dict:
+    @classmethod
+    def read_native_transcript(cls, input_path: Path) -> dict:
+        """Read and validate bounded whisper-cli JSON, returning its Whisper projection."""
         raw = read_regular_bounded(
             input_path,
             limit=LOCAL_TRANSCRIPT_MAX_BYTES,
@@ -708,10 +710,10 @@ class WhisperCpp:
             cpp_transcript = loads_unique(raw)
         except (ValueError, UnicodeError, RecursionError):
             raise ValueError("Invalid native transcript JSON.") from None
-        return self.transform_transcription(cpp_transcript)
+        return cls.transform_transcription(cpp_transcript)
 
     def convert_output_format(self, input_path: Path, output_path: Path) -> None:
-        result = self._read_native_transcript(input_path)
+        result = self.read_native_transcript(input_path)
         write_text_atomic(output_path, json.dumps(result))
 
     def transcribe(self, audio_file: Path, transcript_path: Path) -> None:
