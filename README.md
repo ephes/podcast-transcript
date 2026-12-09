@@ -599,7 +599,12 @@ invalid DOTe cache and regenerate its combined exports before retrying.
 ## Output Formats
 
 Transcription and `--restore-last-success` report one path per published format using the same
-labels and file suffixes. The output inventory and both receipts share one suffix-to-label
+labels and file suffixes. Each path is printed literally on one line after its label, without Rich
+markup, emoji, styling or line wrapping, so names such as `[bold]Mix[/bold]` or long paths can be
+copied from stdout unchanged. A path that Python's `str.isprintable()` rejects (tabs, line breaks and other
+control characters, undecodable bytes, but also spaces other than the ASCII space, such as a
+non-breaking space) is printed as a quoted Python string literal with escapes (for example
+`'/out/tab\there/episode.txt'`) instead; decode the literal to get the path. The output inventory and both receipts share one suffix-to-label
 mapping in `audio.py`. During a transcription run, missing Podlove, WebVTT, and plaintext
 exports are generated from one validated snapshot of the combined DOTe. An edit after
 that snapshot does not affect these exports. Existing exports are reused when the chunk receipts

@@ -1,6 +1,7 @@
 import argparse
 import importlib.util
 from rich.console import Console
+from rich.text import Text
 
 from .single_track import (
     _EPISODE_LOCK_RELEASE_WARNING,
@@ -73,6 +74,28 @@ def positive_processors(value: str) -> int:
     return count
 
 
+def print_output_path(
+    console: Console, label: str, path: object, label_style: str = ""
+) -> None:
+    """Print a label followed by an output path that stays copyable.
+
+    A printable path is rendered literally: no Rich markup, emoji codes or
+    highlighting are applied, the label style does not extend to the path and
+    Rich inserts no line breaks, so the exact path appears on stdout even for
+    names like ``[bold]Mix[/bold]``. A path with characters that cannot be
+    shown on one line as they are (tabs, line breaks, escape sequences,
+    undecodable bytes) is printed as a Python string literal instead.
+    """
+    shown = str(path)
+    if not shown.isprintable():
+        shown = repr(shown)
+    text = Text()
+    text.append(label, style=label_style)
+    text.append(" ")
+    text.append(shown)
+    console.print(text, soft_wrap=True)
+
+
 def transcribe_cli():
     console = Console()
 
@@ -128,7 +151,7 @@ def transcribe_cli():
         if args.restore_last_success:
             transcript_paths = restore_last_success(mp3_url)
             for name, path in transcript_paths.items():
-                console.print(f"Restored {name}: {path}", markup=False)
+                print_output_path(console, f"Restored {name}:", path)
             console.print("Last-success restore complete!", style="green")
             exit(0)
         console.print(
@@ -169,8 +192,8 @@ def transcribe_cli():
             exit(1)
         transcript_paths = transcribe(mp3_url, backend)
         for name, path in transcript_paths.items():
-            console.print(
-                f"[green]Transcript in {name} format saved to:[/green] {path}"
+            print_output_path(
+                console, f"Transcript in {name} format saved to:", path, "green"
             )
         console.print("[green]Transcription complete![/green]")
         exit(0)

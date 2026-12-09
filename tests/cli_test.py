@@ -307,3 +307,99 @@ def test_processor_count_reaches_whisper_argv(
     assert error.value.code == 0
     argv = command.call_args.args[0]
     assert argv[argv.index("-p") + 1] == str(expected)
+
+
+_LITERAL_OUTPUT_NAMES = [
+    ("DOTe", "episode.dote.json"),
+    ("podlove", "episode.podlove.json"),
+    ("WebVTT", "episode.webvtt"),
+    ("plain text", "episode.txt"),
+]
+
+
+def _literal_output_paths(tmp_path):
+    # Rich markup, an emoji code, spaces and umlauts in a path long enough to
+    # exceed Rich's default 80-column width when stdout is not a terminal.
+    target = (
+        tmp_path
+        / "[bold]Mix[/bold] Übergröße :cat: [red]"
+        / "a very long directory name with spaces für Größenprüfung"
+    )
+    target.mkdir(parents=True)
+    paths = {}
+    for name, filename in _LITERAL_OUTPUT_NAMES:
+        path = target / filename
+        path.write_text("synthetic output")
+        paths[name] = path
+    return paths
+
+
+def test_cli_success_prints_literal_output_paths(tmp_path, monkeypatch, capsys):
+    paths = _literal_output_paths(tmp_path)
+    source = tmp_path / "local audio.wav"
+    source.write_bytes(b"synthetic source")
+    monkeypatch.setattr(sys, "argv", ["transcribe", str(source)])
+    monkeypatch.setattr(podcast_transcript, "transcribe", lambda url, backend: paths)
+    with pytest.raises(SystemExit) as error:
+        podcast_transcript.transcribe_cli()
+    assert error.value.code == 0
+    lines = capsys.readouterr().out.splitlines()
+    for name, path in paths.items():
+        assert f"Transcript in {name} format saved to: {path}" in lines
+    assert "Transcription complete!" in lines
+
+
+def test_cli_restore_prints_literal_output_paths(tmp_path, monkeypatch, capsys):
+    paths = _literal_output_paths(tmp_path)
+    calls = []
+
+    def fake_restore(url):
+        calls.append(url)
+        return paths
+
+    monkeypatch.setattr(
+        sys, "argv", ["transcribe", "synthetic.wav", "--restore-last-success"]
+    )
+    monkeypatch.setattr(podcast_transcript, "restore_last_success", fake_restore)
+    with pytest.raises(SystemExit) as error:
+        podcast_transcript.transcribe_cli()
+    assert error.value.code == 0
+    assert calls == ["synthetic.wav"]
+    lines = capsys.readouterr().out.splitlines()
+    for name, path in paths.items():
+        assert f"Restored {name}: {path}" in lines
+    assert "Last-success restore complete!" in lines
+
+
+@pytest.mark.parametrize(
+    "dirname", ["tab\there", "line\nbreak", "carriage\rreturn", "esc\x1b[31mred"]
+)
+def test_cli_escapes_unprintable_output_paths(tmp_path, monkeypatch, capsys, dirname):
+    path = tmp_path / dirname / "episode.txt"
+    monkeypatch.setattr(sys, "argv", ["transcribe", "synthetic.wav"])
+    monkeypatch.setattr(
+        podcast_transcript, "transcribe", lambda url, backend: {"plain text": path}
+    )
+    with pytest.raises(SystemExit) as error:
+        podcast_transcript.transcribe_cli()
+    assert error.value.code == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert f"Transcript in plain text format saved to: {str(path)!r}" in lines
+
+
+def test_output_path_style_ends_with_label():
+    from io import StringIO
+
+    from rich.console import Console
+
+    buffer = StringIO()
+    console = Console(
+        file=buffer, force_terminal=True, color_system="standard", no_color=False
+    )
+    podcast_transcript.print_output_path(
+        console, "Transcript in DOTe format saved to:", "/out/[bold]x.json", "green"
+    )
+    output = buffer.getvalue()
+    label_end = output.index("saved to:") + len("saved to:")
+    reset = output.index("\x1b[0m", label_end)
+    assert output[reset:] == "\x1b[0m /out/[bold]x.json\n"
