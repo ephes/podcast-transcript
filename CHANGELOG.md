@@ -1,6 +1,10 @@
 Unreleased
 ==========
 
+### Compatibility
+
+- Python 3.11 or newer is required for filelock 4.3 or later, which fixes security issues in episode locking. Python 3.10 users will no longer receive package updates.
+
 ### Fixes
 
 - Print transcript output paths literally after a successful transcription or `--restore-last-success`: Rich markup such as `[bold]` or emoji codes in directory names are no longer interpreted, and long paths are no longer split across lines. Paths that Python's `str.isprintable()` rejects (control characters such as tabs or line breaks, undecodable bytes, spaces other than the ASCII space) are printed as a quoted Python string literal with escapes. The labels are unchanged.

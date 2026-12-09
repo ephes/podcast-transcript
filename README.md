@@ -34,7 +34,7 @@ A simple command-line tool to generate transcripts for podcast episodes or other
 
 ## Prerequisites
 
-- Python >=3.10
+- Python >=3.11
   - MLX backend (via `mlx-whisper`) requires macOS on Apple Silicon and a Python version supported by the `mlx-whisper` / `torch` wheels.
 - [ffmpeg](https://ffmpeg.org/) installed and available in your system’s PATH.
 - For the default `whisper-cpp` backend: `whisper-cli` on PATH and a model in
@@ -406,12 +406,10 @@ Each `transcribe` invocation holds a per-episode OS file lock from preparation t
 A concurrent invocation for the same episode exits with “Episode cache is busy”; retry when the
 first run finishes. Other episodes can run concurrently. Both transcription and last-success
 restore attempt to release the lock even when the operation fails. If release also fails, the
-original error keeps its recovery details and the CLI reports the lock failure separately.
-On Python 3.11 and later this is an exception note, and on Python 3.10 it is a log warning.
+original error keeps its recovery details and the CLI reports the lock failure in an exception note.
 After a successful operation, a release failure is logged as a warning and the installed
 transcript paths are still returned. The OS releases its locks on process exit. Leave
-library-managed files in the `.locks` directory under `TRANSCRIPT_DIR` alone
-(they persist on Unix); do not manually remove locks or episode data while a transcription is active.
+library-managed files in the `.locks` directory under `TRANSCRIPT_DIR` alone. Do not manually remove locks or episode data while a transcription is active.
 
 Native media/model command stderr is drained into a 2,000-byte memory tail (up to 20 displayed
 lines), with `[stderr truncated]` when earlier diagnostics are dropped. No stderr disk spool is
@@ -863,7 +861,7 @@ just test
 ```
 
 `just check` runs all three on the pinned `.python-version`. `just test-oldest-python` runs the
-test suite on Python 3.10, the oldest version allowed by `requires-python`, in an isolated
+test suite on Python 3.11, the oldest version allowed by `requires-python`, in an isolated
 environment. A manually started GitHub Actions run (`workflow_dispatch`) runs both
 (`.github/workflows/ci.yml`).
 

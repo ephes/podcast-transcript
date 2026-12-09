@@ -147,7 +147,7 @@ def test_normalized_cache_uses_first_audio_stream(tmp_path):
 
 def test_split_into_chunks_exceeds_limit(mocker, audio):
     # Lower the size limit below the dummy file's size instead of mocking
-    # 'Path.stat': on Python 3.10/3.11 'Path.exists()' is built on 'stat()', so a
+    # 'Path.stat': on Python 3.11 'Path.exists()' is built on 'stat()', so a
     # global stat mock makes every path look like an existing directory.
     mocker.patch("podcast_transcript.audio.MAX_SIZE_IN_BYTES", 8)
 

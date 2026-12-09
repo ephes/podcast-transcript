@@ -586,7 +586,7 @@ def capture_checked(
                             raise subprocess.TimeoutExpired(cmd, timeout)
                         time.sleep(min(0.01, remaining))
                 else:
-                    # macOS Python 3.10 lacks waitid. kqueue observes exit
+                    # When waitid is unavailable, kqueue observes exit
                     # without waitpid; ESRCH at registration means the owned,
                     # still-unreaped child already exited before registration.
                     with closing(select.kqueue()) as queue:

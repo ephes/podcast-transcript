@@ -52,8 +52,7 @@ def test_success_runs_in_worker_and_keeps_prompt_out_of_argv(
         tmp_path / "chunk.mp3", out
     )
     assert json.loads(out.read_text())["segments"][0]["text"] == "private-prompt"
-    assert commands[0][:2] == [sys.executable, "-c"]
-    assert commands[0][3] == str(backends.MLX_WORKER_PATH)
+    assert commands[0][:3] == [sys.executable, "-P", str(backends.MLX_WORKER_PATH)]
     assert "private-prompt" not in " ".join(commands[0])
     assert "mlx_whisper" not in sys.modules
     assert not list(tmp_path.glob(".mlx-*"))
@@ -76,7 +75,7 @@ def test_worker_result_file_respects_byte_limit(
         try:
             return real_run(cmd, **kwargs)
         finally:
-            results.append(Path(cmd[5]).read_bytes())
+            results.append(Path(cmd[-1]).read_bytes())
 
     monkeypatch.setattr(backends, "run_checked", observe_result)
     out = tmp_path / "chunk.json"

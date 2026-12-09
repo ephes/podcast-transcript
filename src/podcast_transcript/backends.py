@@ -335,17 +335,8 @@ class Groq:
         write_text_atomic(transcript_path, json.dumps(json_transcript))
 
 
-# Run the stdlib-only worker file without importing this package (no Settings
-# side effects) and without the current directory on sys.path: "-c" puts it
-# first unless safe-path mode (Python 3.11+) already omitted it, so drop it
-# before any further import. Works on Python 3.10.
+# Run the worker directly with -P to keep implicit import paths out of sys.path.
 MLX_WORKER_PATH = Path(__file__).with_name("_mlx_worker.py")
-MLX_WORKER_BOOTSTRAP = (
-    "import sys\n"
-    "if not getattr(sys.flags, 'safe_path', False): del sys.path[0]\n"
-    "worker = sys.argv.pop(1)\n"
-    "import runpy; runpy.run_path(worker, run_name='__main__')"
-)
 
 
 class MLX:
@@ -398,8 +389,7 @@ class MLX:
             run_checked(
                 [
                     sys.executable,
-                    "-c",
-                    MLX_WORKER_BOOTSTRAP,
+                    "-P",
                     str(MLX_WORKER_PATH),
                     str(params_path),
                     str(result_path),

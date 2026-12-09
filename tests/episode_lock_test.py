@@ -128,15 +128,20 @@ def test_episode_lock_released_on_pipeline_failure(mocker, tmp_path, stage):
 
 @pytest.fixture
 def fail_lock_release(monkeypatch):
-    release = single_track.FileLock.release
+    file_lock = single_track.FileLock
 
-    def release_then_fail(self, force=False):
-        was_locked = self.is_locked
-        release(self, force=force)
-        if was_locked:
+    def make_lock(*args, **kwargs):
+        lock = file_lock(*args, **kwargs)
+        release = lock.release
+
+        def release_then_fail():
+            release()
             raise OSError("synthetic release failure")
 
-    monkeypatch.setattr(single_track.FileLock, "release", release_then_fail)
+        monkeypatch.setattr(lock, "release", release_then_fail)
+        return lock
+
+    monkeypatch.setattr(single_track, "FileLock", make_lock)
 
 
 def test_cli_reports_recovery_error_when_lock_release_fails(
@@ -173,11 +178,8 @@ def test_cli_reports_recovery_error_when_lock_release_fails(
     assert "Output was published" in output
     assert "Durability is uncertain" in output
     warning = "Could not release the episode cache lock."
-    if sys.version_info >= (3, 11):
-        assert warning in primary.__notes__
-        assert warning in output
-    else:
-        assert warning in caplog.text
+    assert warning in primary.__notes__
+    assert warning in output
     assert "synthetic release failure" not in output + caplog.text
 
 
