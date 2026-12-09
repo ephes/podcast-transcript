@@ -214,3 +214,17 @@ def test_episode_lock_never_falls_back_to_a_marker_lock(tmp_path):
         with single_track._episode_lock(audio):
             pass
     assert [lock.fallback_to_soft for lock in created] == [False]
+
+
+def test_episode_lock_refuses_a_marker_only_platform(tmp_path, monkeypatch):
+    """Without fcntl filelock exposes SoftFileLock as FileLock; refuse it."""
+    from filelock import SoftFileLock
+
+    audio = SimpleNamespace(base_dir=tmp_path, cache_key="episode")
+    monkeypatch.setattr(single_track, "FileLock", SoftFileLock)
+    entered = False
+    with pytest.raises(RuntimeError, match="operating system file lock"):
+        with single_track._episode_lock(audio):
+            entered = True
+    assert not entered
+    assert not (tmp_path / ".locks" / "episode.lock").exists()

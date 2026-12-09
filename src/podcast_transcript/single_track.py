@@ -15,7 +15,7 @@ from pathlib import Path
 from time import monotonic
 from typing import NamedTuple
 
-from filelock import FileLock, Timeout
+from filelock import FileLock, SoftFileLock, Timeout
 from rich import print as rprint
 
 from .audio import (
@@ -521,6 +521,11 @@ def _episode_lock(audio: Audio):
     lock = FileLock(
         lock_dir / f"{audio.cache_key}.lock", mode=0o600, fallback_to_soft=False
     )
+    if isinstance(lock, SoftFileLock):
+        raise RuntimeError(
+            "Episode locking needs an operating system file lock, "
+            "which this Python does not provide."
+        )
     try:
         lock.acquire(timeout=0)
     except Timeout as exc:
