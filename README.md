@@ -42,10 +42,6 @@ A simple command-line tool to generate transcripts for podcast episodes or other
 - Local `whisper-cpp` and MLX backends need no API credentials. Only `--backend groq` requires
   a [Groq API key](https://groq.com/); `--backend voxhelm` requires a Voxhelm API base and key.
 
-Settings currently prints a missing `GROQ_API_KEY` warning even for other backends and `--help`.
-This warning is harmless when using `whisper-cpp`, MLX or Voxhelm; a Groq key is required only
-when selecting `--backend groq`.
-
 ## Installation
 
 1. **Install the package**:
@@ -84,7 +80,10 @@ time TRANSCRIPT_LANGUAGE=de uvx --python python3.14.2 --from "podcast-transcript
 
 ### Setting the Groq API Key
 
-Using the Groq backend requires a Groq API key to function. You can set the API key in one of the following ways:
+Using the Groq backend requires a Groq API key to function. Other backends and `--help` never ask
+for it. If `--backend groq` is selected and `GROQ_API_KEY` is unset or empty, `transcribe` stops
+with `GROQ_API_KEY is not set.` and exit status 1 before downloading audio or sending any request.
+An environment variable takes precedence over the `.env` file. You can set the API key in one of the following ways:
 
 - **Environment Variable**:
 

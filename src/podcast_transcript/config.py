@@ -116,7 +116,7 @@ class Settings:
 
     transcript_home: Path
     transcript_dir: Path
-    groq_api_key: str
+    groq_api_key: str | None = None
     transcript_prompt: str = "podcast-transcript"
     transcript_model_name: str | None = None
     transcript_language: str = "en"
@@ -165,15 +165,6 @@ class Settings:
 
         # Read environment variables
         self.read_env_vars()
-
-        # Make sure the groq api key is set - this is special because the api key is required
-        if not hasattr(self, "groq_api_key"):
-            self.groq_api_key = os.getenv("GROQ_API_KEY")
-            if self.groq_api_key is None:
-                self.console.print(
-                    "warning: GROQ_API_KEY is not set in the environment variables or .env file.",
-                    style="yellow",
-                )
 
         # Check if ffmpeg is installed
         if shutil.which("ffmpeg") is None:

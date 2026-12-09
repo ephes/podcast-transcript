@@ -3,6 +3,8 @@ Unreleased
 
 ### Fixes
 
+- Only require `GROQ_API_KEY` when `--backend groq` is selected: `--help` and the other backends no longer print a missing-key warning, and a Groq run without a key stops with an error before any download or request ([#12](https://github.com/ephes/podcast-transcript/issues/12)).
+
 - Validate native whisper-cli chunk JSON in the owned recovery snapshot before publishing a restored transcript.
 
 - Pin staged transcript files and cache metadata through backup and publication to refuse concurrent edits.

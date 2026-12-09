@@ -13,6 +13,13 @@ from .audio import safe_display_source, safe_diagnostic
 
 
 def groq_from_settings(my_settings: Settings) -> backends.Groq:
+    # Only the Groq backend needs this key, so it is checked here instead of
+    # at startup, before any network request.
+    if not my_settings.groq_api_key:
+        raise ValueError(
+            "GROQ_API_KEY is not set. Set it in the environment or in the .env "
+            "file in TRANSCRIPT_HOME to use --backend groq."
+        )
     return backends.Groq(
         api_key=my_settings.groq_api_key,
         model_name=my_settings.transcript_model_name,

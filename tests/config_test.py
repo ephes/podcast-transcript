@@ -24,6 +24,30 @@ def test_settings_initialization(tmp_path, monkeypatch):
     assert settings.transcript_dir.exists()
 
 
+def test_settings_without_groq_key_stays_silent(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path))
+    monkeypatch.setenv("TRANSCRIPT_DIR", str(tmp_path / "transcripts"))
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+    settings = Settings()
+
+    assert settings.groq_api_key is None
+    captured = capsys.readouterr()
+    assert "GROQ" not in captured.out + captured.err
+
+
+def test_groq_key_from_environment_overrides_env_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path))
+    monkeypatch.setenv("TRANSCRIPT_DIR", str(tmp_path / "transcripts"))
+    (tmp_path / ".env").write_text("GROQ_API_KEY=from-dotenv\n")
+
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    assert Settings().groq_api_key == "from-dotenv"
+
+    monkeypatch.setenv("GROQ_API_KEY", "from-environment")
+    assert Settings().groq_api_key == "from-environment"
+
+
 def test_settings_startup_does_not_sync_existing_directories(tmp_path, monkeypatch):
     from podcast_transcript import config
 
@@ -314,5 +338,5 @@ def test_dotenv_refuses_unsafe_input(tmp_path, monkeypatch, kind):
     with pytest.raises(RuntimeError, match="dotenv") as error:
         settings.read_env_file(env_file)
     assert "synthetic-secret" not in str(error.value)
-    assert not hasattr(settings, "groq_api_key")
+    assert "groq_api_key" not in vars(settings)
     assert not (tmp_path / "transcripts").exists()

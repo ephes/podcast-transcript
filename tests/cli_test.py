@@ -1,10 +1,12 @@
 import importlib.util
+import os
+import subprocess
 import sys
 
 import pytest
 
 import podcast_transcript
-from podcast_transcript import voxhelm_from_settings
+from podcast_transcript import groq_from_settings, voxhelm_from_settings
 from podcast_transcript.config import Settings
 
 
@@ -31,6 +33,73 @@ def test_cli_mlx_missing_deps_shows_actionable_message(monkeypatch, capsys):
     assert "podcast-transcript[mlx]" in normalized
     assert "uv sync" in normalized
     assert "--extra" in normalized
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_groq_from_settings_requires_api_key(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path))
+    monkeypatch.setenv("TRANSCRIPT_DIR", str(tmp_path))
+    if value is None:
+        monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("GROQ_API_KEY", value)
+
+    settings = Settings()
+
+    with pytest.raises(ValueError, match="GROQ_API_KEY is not set"):
+        groq_from_settings(settings)
+
+
+def test_cli_groq_without_key_fails_before_transcription(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("TRANSCRIPT_DIR", str(tmp_path / "out"))
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    settings = Settings()
+    monkeypatch.setattr(podcast_transcript, "settings", settings)
+    calls = []
+    monkeypatch.setattr(
+        podcast_transcript, "transcribe", lambda *args: calls.append(args)
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["transcribe", "--backend", "groq", "synthetic.wav"]
+    )
+
+    with pytest.raises(SystemExit) as error:
+        podcast_transcript.transcribe_cli()
+
+    assert error.value.code == 1
+    assert calls == []
+    output = " ".join(capsys.readouterr().out.split())
+    assert "GROQ_API_KEY is not set" in output
+    assert "--backend groq" in output
+
+
+def test_cli_help_does_not_warn_about_groq_key(tmp_path):
+    # Settings are built at import time, so check a fresh interpreter.
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("TRANSCRIPT_", "GROQ_", "VOXHELM_"))
+    }
+    environment["TRANSCRIPT_HOME"] = str(tmp_path / "home")
+    environment["TRANSCRIPT_DIR"] = str(tmp_path / "out")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.argv = ['transcribe', '--help']; "
+            "import podcast_transcript; podcast_transcript.transcribe_cli()",
+        ],
+        env=environment,
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+
+    assert result.returncode == 0
+    assert "--backend" in result.stdout
+    assert "GROQ_API_KEY" not in result.stdout + result.stderr
+    assert "warning" not in (result.stdout + result.stderr).lower()
 
 
 def test_voxhelm_from_settings_requires_api_base(tmp_path, monkeypatch):
@@ -156,6 +225,8 @@ def test_cli_successful_backend_dispatch(
     assert calls == [str(source)]
     output = capsys.readouterr().out
     assert "Transcription complete!" in output
+    if selected != "groq":
+        assert "GROQ_API_KEY" not in output
     for name, path in paths.items():
         assert name in output
         assert "".join(str(path).split()) in "".join(output.split())
