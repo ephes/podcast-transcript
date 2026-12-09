@@ -517,7 +517,10 @@ def _episode_lock(audio: Audio):
     # Outside episode data so replacement cannot change the lock identity.
     lock_dir = audio.base_dir / ".locks"
     private_mkdir(lock_dir)
-    lock = FileLock(lock_dir / f"{audio.cache_key}.lock", mode=0o600)
+    # Without flock, fail instead of using a marker lock that survives a crash.
+    lock = FileLock(
+        lock_dir / f"{audio.cache_key}.lock", mode=0o600, fallback_to_soft=False
+    )
     try:
         lock.acquire(timeout=0)
     except Timeout as exc:

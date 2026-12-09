@@ -408,7 +408,8 @@ first run finishes. Other episodes can run concurrently. Both transcription and 
 restore attempt to release the lock even when the operation fails. If release also fails, the
 original error keeps its recovery details and the CLI reports the lock failure in an exception note.
 After a successful operation, a release failure is logged as a warning and the installed
-transcript paths are still returned. The OS releases its locks on process exit. Leave
+transcript paths are still returned. The OS releases its locks on process exit. A `TRANSCRIPT_DIR` on a file
+system without `flock` fails with an error instead of falling back to a marker-file lock that could outlive a crash. Leave
 library-managed files in the `.locks` directory under `TRANSCRIPT_DIR` alone. Do not manually remove locks or episode data while a transcription is active.
 
 Native media/model command stderr is drained into a 2,000-byte memory tail (up to 20 displayed

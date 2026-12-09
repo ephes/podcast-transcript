@@ -3,7 +3,7 @@ Unreleased
 
 ### Compatibility
 
-- Python 3.11 or newer is required for filelock 4.3 or later, which fixes security issues in episode locking. Python 3.10 users will no longer receive package updates.
+- Python 3.11 or newer is required for filelock 4.3.3 or later, which fixes security issues in episode locking. The episode lock no longer falls back to a marker file when the file system lacks `flock`; such a transcript directory now fails with an error instead of a lock that could survive a crash. Python 3.10 users will no longer receive package updates.
 
 ### Fixes
 

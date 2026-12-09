@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -196,3 +197,20 @@ def test_transcribe_returns_installed_paths_when_lock_release_fails(
 
     assert paths["plain text"].read_text() == "transcript"
     assert "Could not release the episode cache lock." in caplog.text
+
+
+def test_episode_lock_never_falls_back_to_a_marker_lock(tmp_path):
+    """Only an OS lock is released by process exit, so no soft fallback."""
+    audio = SimpleNamespace(base_dir=tmp_path, cache_key="episode")
+    created = []
+    file_lock = single_track.FileLock
+
+    def record(*args, **kwargs):
+        created.append(file_lock(*args, **kwargs))
+        return created[-1]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(single_track, "FileLock", record)
+        with single_track._episode_lock(audio):
+            pass
+    assert [lock.fallback_to_soft for lock in created] == [False]
