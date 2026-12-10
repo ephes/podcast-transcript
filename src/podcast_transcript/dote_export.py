@@ -47,12 +47,11 @@ def _load_standalone_export_cues(
     cues = _load_export_cues(dote_path)
     # realpath resolves symlinks of existing components and applies ".." after
     # missing ones as the later mkdir will, so "new/../source" is caught too.
-    aliases_source = os.path.realpath(dote_path) == os.path.realpath(output_path)
-    if not aliases_source:
-        try:
-            aliases_source = dote_path.samefile(output_path)
-        except FileNotFoundError:
-            aliases_source = False
+    # File identity then also catches hardlinks and case-insensitive names.
+    try:
+        aliases_source = dote_path.samefile(os.path.realpath(output_path))
+    except FileNotFoundError:
+        aliases_source = False
     if aliases_source:
         raise ValueError("DOTe export requires a destination distinct from the source.")
     return cues

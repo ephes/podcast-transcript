@@ -85,7 +85,16 @@ def test_export_file_errors(tmp_path, source, export, kind):
     assert target.read_bytes() == b"previous"
 
 
-@pytest.mark.parametrize("kind", ["same", "hardlink", "symlink", "missing-dir-dotdot"])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "same",
+        "hardlink",
+        "symlink",
+        "missing-dir-dotdot",
+        "missing-dir-dotdot-hardlink",
+    ],
+)
 def test_export_refuses_source_alias(tmp_path, source, export, kind):
     original = source.read_bytes()
     target = tmp_path / "alias"
@@ -93,6 +102,9 @@ def test_export_refuses_source_alias(tmp_path, source, export, kind):
         target = source
     elif kind == "missing-dir-dotdot":
         target = tmp_path / "new-directory" / ".." / source.name
+    elif kind == "missing-dir-dotdot-hardlink":
+        (tmp_path / "linked").hardlink_to(source)
+        target = tmp_path / "new-directory" / ".." / "linked"
     elif kind == "hardlink":
         target.hardlink_to(source)
     else:
@@ -100,7 +112,7 @@ def test_export_refuses_source_alias(tmp_path, source, export, kind):
     result = export(source, "--format", "txt", target)
     assert result.returncode == 1
     assert "distinct from the source" in result.stderr
-    if kind == "missing-dir-dotdot":
+    if kind.startswith("missing-dir-dotdot"):
         assert not (tmp_path / "new-directory").exists()
     else:
         assert target.samefile(source)
@@ -124,3 +136,16 @@ def test_uncertain_publication_has_its_own_exit_status(
     assert dote_export.export_cli() == 3
     assert "may not survive a crash" in capsys.readouterr().err
     assert target.read_text() == "new"
+
+
+def test_export_refuses_case_alias_on_case_insensitive_volume(tmp_path, source, export):
+    upper = tmp_path / source.name.upper()
+    if not upper.exists():
+        pytest.skip("case-sensitive file system")
+    original = source.read_bytes()
+    result = export(
+        source, "--format", "txt", tmp_path / "new-directory" / ".." / upper.name
+    )
+    assert result.returncode == 1
+    assert "distinct from the source" in result.stderr
+    assert source.read_bytes() == original
