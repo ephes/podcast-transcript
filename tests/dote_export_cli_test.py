@@ -223,3 +223,77 @@ def test_clip_without_cues_writes_an_empty_export(
     result = export(clip_source, "--format", fmt, "--clip-ms", "20000", "30000", target)
     assert result.returncode == 0, result.stderr
     assert target.read_text() == expected
+
+
+@pytest.mark.parametrize(
+    "fmt, clip, field, value",
+    [
+        ("srt", [], "text", "Corrected"),
+        ("vtt", ["--clip-ms", "1000", "3000"], "startTime", "00:00:01,010"),
+    ],
+)
+def test_check_subtitles(tmp_path, source, export, fmt, clip, field, value):
+    target = tmp_path / "subtitles" / fmt
+    args = [source, "--format", fmt, *clip, target]
+
+    def check(code, message):
+        original = source.read_bytes()
+        previous = target.read_bytes() if target.exists() else None
+        result = export(*args, "--check")
+        assert result.returncode == code, result.stderr
+        assert result.stdout.strip() == f"{message}: {target}"
+        assert source.read_bytes() == original
+        if previous is None:
+            assert not target.parent.exists()
+        else:
+            assert target.read_bytes() == previous
+
+    check(5, "Missing")
+    assert export(*args).returncode == 0
+    check(0, "Up to date")
+    transcript = json.loads(source.read_text())
+    transcript["lines"][0][field] = value
+    source.write_text(json.dumps(transcript))
+    check(4, "Differs")
+    assert export(*args).returncode == 0
+    check(0, "Up to date")
+
+
+def test_check_through_missing_directory_reports_missing(tmp_path, source, export):
+    target = tmp_path / "absent" / ".." / source.name
+    original = source.read_bytes()
+    result = export(source, "--format", "srt", target, "--check")
+    assert result.returncode == 5, result.stderr
+    assert result.stdout.strip() == f"Missing: {target}"
+    assert source.read_bytes() == original
+    assert not (tmp_path / "absent").exists()
+
+
+@pytest.mark.parametrize("fmt", ["txt", "podlove"])
+def test_check_rejects_other_formats(tmp_path, source, export, fmt):
+    target = tmp_path / "out"
+    result = export(source, "--format", fmt, target, "--check")
+    assert result.returncode == 2
+    assert "--check requires" in result.stderr
+    assert not target.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory modes")
+def test_check_with_write_and_search_only_tempdir(
+    tmp_path, source, monkeypatch, capsys
+):
+    target = tmp_path / "out.vtt"
+    dote_export.convert_to_webvtt(source, target)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o300)
+    monkeypatch.setattr("tempfile.tempdir", str(scratch))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["dote-export", str(source), "--format", "vtt", str(target), "--check"],
+    )
+    try:
+        assert dote_export.export_cli() == 0
+        assert "Up to date" in capsys.readouterr().out
+    finally:
+        scratch.chmod(0o700)

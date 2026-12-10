@@ -5,15 +5,18 @@ import json
 import os
 import re
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import closing
 from html import escape
 from pathlib import Path
-from typing import NamedTuple
+from tempfile import TemporaryDirectory
+from typing import NamedTuple, TextIO
 
 from . import display_path
 from .safe_io import (
     PublicationUncertainError,
     atomic_output,
+    regular_file_blocks,
     write_complete,
     write_text_atomic,
 )
@@ -120,14 +123,18 @@ def _cue_span(cue: _ExportCue, *, separator: str) -> str:
 def _write_webvtt(cues: Iterable[_ExportCue], vtt_path: Path) -> None:
     with atomic_output(vtt_path) as temporary:
         with temporary.open("x", encoding="utf-8") as target:
-            write_complete(target.write, "WEBVTT\n")
-            for cue in cues:
-                text = _timed_cue_text(cue)
-                if text is None:
-                    continue
-                span = _cue_span(cue, separator=".")
-                text = escape(text, quote=False)
-                write_complete(target.write, f"\n{span}\n{text}\n")
+            _render_webvtt(cues, target)
+
+
+def _render_webvtt(cues: Iterable[_ExportCue], target: TextIO) -> None:
+    write_complete(target.write, "WEBVTT\n")
+    for cue in cues:
+        text = _timed_cue_text(cue)
+        if text is None:
+            continue
+        span = _cue_span(cue, separator=".")
+        text = escape(text, quote=False)
+        write_complete(target.write, f"\n{span}\n{text}\n")
 
 
 def convert_to_srt(dote_path: Path, srt_path: Path) -> None:
@@ -138,17 +145,21 @@ def convert_to_srt(dote_path: Path, srt_path: Path) -> None:
 def _write_srt(cues: Iterable[_ExportCue], srt_path: Path) -> None:
     with atomic_output(srt_path) as temporary:
         with temporary.open("x", encoding="utf-8") as target:
-            number = 0
-            for cue in cues:
-                text = _timed_cue_text(cue)
-                if text is None:
-                    continue
-                # Any line that looks blank ends an SRT cue in common parsers.
-                text = "\n".join(line for line in text.split("\n") if line.strip())
-                number += 1
-                separator = "\n" if number > 1 else ""
-                span = _cue_span(cue, separator=",")
-                write_complete(target.write, f"{separator}{number}\n{span}\n{text}\n")
+            _render_srt(cues, target)
+
+
+def _render_srt(cues: Iterable[_ExportCue], target: TextIO) -> None:
+    number = 0
+    for cue in cues:
+        text = _timed_cue_text(cue)
+        if text is None:
+            continue
+        # Any line that looks blank ends an SRT cue in common parsers.
+        text = "\n".join(line for line in text.split("\n") if line.strip())
+        number += 1
+        separator = "\n" if number > 1 else ""
+        span = _cue_span(cue, separator=",")
+        write_complete(target.write, f"{separator}{number}\n{span}\n{text}\n")
 
 
 def convert_to_plaintext(dote_path: Path, plaintext_path: Path) -> None:
@@ -165,6 +176,33 @@ def _write_plaintext(cues: tuple[_ExportCue, ...], plaintext_path: Path) -> None
                 if index and not cues[index - 1].text.endswith(("\r", "\n")):
                     write_complete(target.write, os.linesep)
                 write_complete(target.write, cue.text)
+
+
+def _check_subtitles(
+    render: Callable[[Iterable[_ExportCue], TextIO], None],
+    cues: Iterable[_ExportCue],
+    destination: Path,
+) -> int:
+    with TemporaryDirectory() as directory:
+        rendered = Path(directory) / "expected"
+        with rendered.open("x", encoding="utf-8") as scratch:
+            render(cues, scratch)
+        with rendered.open("rb") as expected:
+            try:
+                with closing(regular_file_blocks(destination)) as blocks:
+                    # Read to the end so the stability check after the last block runs.
+                    matches = True
+                    for block in blocks:
+                        matches = matches and expected.read(len(block)) == block
+            except FileNotFoundError:
+                print(f"Missing: {display_path(destination)}")
+                return 5
+            matches = matches and not expected.read(1)
+    if matches:
+        print(f"Up to date: {display_path(destination)}")
+        return 0
+    print(f"Differs: {display_path(destination)}")
+    return 4
 
 
 def export_cli() -> int:
@@ -186,7 +224,14 @@ def export_cli() -> int:
         help="VTT/SRT only: export from START (inclusive) to END (exclusive) in "
         "milliseconds, with timestamps relative to START",
     )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Compare an existing SRT/VTT file byte for byte with this renderer's output.",
+    )
     args = parser.parse_args()
+    if args.check and args.format not in {"vtt", "srt"}:
+        parser.error("--check requires --format vtt or srt")
     if args.clip_ms is not None:
         if args.format not in {"vtt", "srt"}:
             parser.error("--clip-ms requires --format vtt or srt")
@@ -194,12 +239,22 @@ def export_cli() -> int:
         if not 0 <= start < end:
             parser.error("--clip-ms requires 0 <= START < END")
     try:
-        if args.clip_ms is None:
+        if args.clip_ms is None and not args.check:
             converters[args.format](args.source, args.destination)
         else:
-            cues = _load_standalone_export_cues(args.source, args.destination)
+            # A check never writes, so it needs no guard against replacing the source.
+            cues: Iterable[_ExportCue] = (
+                _load_export_cues(args.source)
+                if args.check
+                else _load_standalone_export_cues(args.source, args.destination)
+            )
+            if args.clip_ms is not None:
+                cues = _clip_subtitles(cues, start, end)
+            if args.check:
+                render = _render_webvtt if args.format == "vtt" else _render_srt
+                return _check_subtitles(render, cues, args.destination)
             writer = _write_webvtt if args.format == "vtt" else _write_srt
-            writer(_clip_subtitles(cues, start, end), args.destination)
+            writer(cues, args.destination)
     except PublicationUncertainError as exc:
         # The export already replaced the destination; only its durability is unknown.
         print(

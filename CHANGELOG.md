@@ -7,6 +7,8 @@ Unreleased
 
 ### Features
 
+- Check an existing SRT or VTT export after a DOTe edit with `dote-export --check`, including clip-relative subtitles. The check reports matching, different or missing output without replacing the file.
+
 - Export subtitles for an audio clip with `dote-export --clip-ms START END`. VTT and SRT trim overlapping cues and use clip-relative timestamps.
 
 - Add `transcribe --json` to print the format-to-path mapping for a successful transcription or last-success restore. Progress and diagnostics go to stderr.
