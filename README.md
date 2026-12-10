@@ -255,7 +255,8 @@ transcribe --version
 For transcription, `--language`, `--model` and `--prompt` override the corresponding environment
 and `.env` settings (`TRANSCRIPT_LANGUAGE`, `TRANSCRIPT_MODEL_NAME`, `TRANSCRIPT_PROMPT`) for this
 invocation. The selected model, language and prompt identify the transcript cache, so a different
-prompt transcribes the episode again.
+prompt transcribes the episode again. Settings that would make the episode's `cache.json` larger
+than 64 KiB are refused before any transcript is replaced.
 Before accessing the source, the default backend checks for `whisper-cli` on PATH and a regular
 model file. Relative model paths resolve from `TRANSCRIPT_HOME/whisper-cpp-models/`;
 an absolute path selects the file directly. Local restore needs no media tools.
@@ -649,8 +650,8 @@ another path spelling or a hard link or symlink, raises `ValueError` before publ
   [WebVTT parsing rule](https://www.w3.org/TR/webvtt1/#webvtt-parser-algorithm).
   Blank or whitespace-only cues are omitted. Nonblank cues whose start and end coincide after
   nearest-millisecond rounding (including equal source endpoints) render with an end one millisecond
-  after the start. Other timings, overlaps and cue order are preserved. This display policy changes
-  only WebVTT: raw source times and DOTe's existing rounded timestamps remain unchanged.
+  after the start. Other timings, overlaps and cue order are preserved. This display policy, shared
+  with the SRT export, changes only the subtitle exports: raw source times and DOTe's existing rounded timestamps remain unchanged.
   WebVTT formats both endpoints from the milliseconds parsed during DOTe validation,
   using a decimal point and padding hours to at least two digits. Redundant leading hour
   zeros in older DOTe files are removed from the WebVTT export.
@@ -659,7 +660,8 @@ another path spelling or a hard link or symlink, raises `ValueError` before publ
   Cues are numbered from 1 and separated by a blank line; times use `HH:MM:SS,mmm` with a
   decimal comma. Cue text and timing follow the WebVTT rules above: the same line-break
   normalization, NUL rendered as U+FFFD, blank or whitespace-only cues omitted (without using
-  a number) and coinciding endpoints extended by one millisecond. SRT has no escaping, so
+  a number) and coinciding endpoints extended by one millisecond. Because a blank-looking line
+  ends an SRT cue, lines inside a cue that contain only whitespace are dropped. SRT has no escaping, so
   `&`, `<` and `>` are written unchanged. Cues are written as UTF-8 to a private staging file,
   then the export is published after writing succeeds. Episode caches created before the SRT
   export get their `.srt` file on the next run with the same settings, generated from the

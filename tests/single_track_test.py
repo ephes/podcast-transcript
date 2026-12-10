@@ -852,6 +852,31 @@ def test_srt_numbers_visible_cues_with_comma_timecodes(tmp_path):
     assert source.read_bytes() == original
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["  \nvisible words", "visible words\n \t", "\u3000\r\nvisible words\r\n\u3000"],
+)
+def test_srt_drops_blank_looking_lines_that_would_end_the_cue(tmp_path, text):
+    from podcast_transcript.single_track import convert_to_srt
+
+    source = _write_dote(
+        tmp_path / "input.dote.json",
+        [
+            ("00:00:00,000", "00:00:01,000", text),
+            ("00:00:01,000", "00:00:02,000", "  next"),
+        ],
+    )
+    output = tmp_path / "output.srt"
+
+    convert_to_srt(source, output)
+
+    expected = (
+        "1\n00:00:00,000 --> 00:00:01,000\nvisible words\n"
+        "\n2\n00:00:01,000 --> 00:00:02,000\n  next\n"
+    )
+    assert output.read_bytes() == expected.replace("\n", os.linesep).encode("utf-8")
+
+
 @pytest.mark.parametrize("text", ["", " ", "\r\n \t\n"])
 def test_srt_of_only_blank_cues_is_empty(tmp_path, text):
     from podcast_transcript.single_track import convert_to_srt

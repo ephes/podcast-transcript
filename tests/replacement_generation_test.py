@@ -741,3 +741,56 @@ def test_restore_refuses_backup_that_lost_its_srt(episode):
         single_track.restore_last_success(store.url)
 
     assert all(p.read_bytes() == value for p, value in before.items())
+
+
+def test_restore_publishes_only_validated_chunks_and_known_exports(
+    episode, monkeypatch
+):
+    store, previous = episode
+    single_track.transcribe(store.url, RecordingBackend("new", "new"))
+    write = single_track._write_srt
+
+    def write_and_plant(cues, path):
+        write(cues, path)
+        (path.parent / "chunks" / "chunk_009.json").write_text('{"segments":false}')
+
+    monkeypatch.setattr(single_track, "_write_srt", write_and_plant)
+    single_track.restore_last_success(store.url)
+
+    assert not (store.episode_chunks_dir / "chunk_009.json").exists()
+    assert all(
+        (store.podcast_dir / path).read_bytes() == data
+        for path, data in previous.items()
+    )
+
+
+def test_replacement_requires_srt_in_the_new_generation(episode, monkeypatch):
+    store, previous = episode
+    monkeypatch.setattr(single_track, "_write_srt", lambda cues, path: None)
+
+    with pytest.raises(OSError):
+        single_track.transcribe(store.url, RecordingBackend("new", "new"))
+
+    assert all(
+        (store.podcast_dir / path).read_bytes() == data
+        for path, data in previous.items()
+    )
+    assert not list(store.podcast_dir.glob(".replacement-*"))
+
+
+def test_oversized_settings_are_refused_before_replacing_transcripts(episode):
+    store, previous = episode
+    backend = RecordingBackend("old", "unused")
+    backend.prompt = "\U0001f600" * 5500
+
+    with pytest.raises(RuntimeError, match="cache.json size limit"):
+        single_track.transcribe(store.url, backend)
+
+    assert backend.calls == []
+    assert all(
+        (store.podcast_dir / path).read_bytes() == data
+        for path, data in previous.items()
+    )
+    unchanged = RecordingBackend("old", "unused")
+    single_track.transcribe(store.url, unchanged)
+    assert unchanged.calls == []

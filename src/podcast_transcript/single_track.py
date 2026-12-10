@@ -29,7 +29,7 @@ from .audio import (
 from .backends import MLX, TranscriptionBackend, Voxhelm, WhisperCpp
 from .config import private_mkdir, settings
 from .input_admission import file_generation
-from .json_input import load_control_json
+from .json_input import CONTROL_MAX_BYTES, load_control_json
 from .transcript_validation import (
     DOTE_MAX_MILLISECONDS,
     validate_segments,
@@ -513,6 +513,8 @@ def _write_srt(cues: tuple[_ExportCue, ...], srt_path: Path) -> None:
                 text = _timed_cue_text(cue)
                 if text is None:
                     continue
+                # Any line that looks blank ends an SRT cue in common parsers.
+                text = "\n".join(line for line in text.split("\n") if line.strip())
                 number += 1
                 separator = "\n" if number > 1 else ""
                 span = _cue_span(cue, separator=",")
@@ -803,8 +805,13 @@ def restore_last_success(url: str) -> dict[str, Path]:
                 budget.check()
                 write(cues, path)
             budget.check()
-            # Admit the exports written above, including ones the backup lacked.
-            snapshot_files = _transcript_files(snapshot, budget=budget)
+            # Publish the validated inventory plus every export written above,
+            # including ones the backup lacked; never rescan the staging.
+            snapshot_files += [
+                path
+                for path, _ in _derived_exports(snapshot)
+                if path not in snapshot_files
+            ]
             if manifest["audio"] != _audio_generation(audio):
                 raise RuntimeError("Changed prepared audio during recovery.")
             # Keep recovery untouched, even if a later copy/fsync fails.
@@ -937,6 +944,11 @@ def _transcribe_locked(audio: Audio, backend: TranscriptionBackend) -> dict[str,
             "Restore the prepared audio or move the episode cache aside and retry."
         )
     metadata["chunk_sha256"] = provenance
+    if len(json.dumps(metadata, sort_keys=True).encode("utf-8")) > CONTROL_MAX_BYTES:
+        raise RuntimeError(
+            "Transcription settings exceed the cache.json size limit; shorten the "
+            "prompt, model or language. Previous transcripts were preserved."
+        )
 
     def validate_audio(name: str | None) -> None:
         chunks = [chunk for chunk in audio_chunks if name is None or chunk.name == name]
@@ -1009,8 +1021,16 @@ def _transcript_paths(audio: Audio) -> dict[str, Path]:
 
 
 def _transcript_files(
-    audio: Audio, *, budget: TranscriptWorkBudget | None = None
+    audio: Audio,
+    *,
+    budget: TranscriptWorkBudget | None = None,
+    complete: bool = False,
 ) -> list[Path]:
+    """Allowlisted transcript inventory of a generation.
+
+    ``complete`` is for generations this run wrote: they must contain every
+    export. Without it, a prior generation may lack later exports such as SRT.
+    """
     budget = budget or TranscriptWorkBudget()
     chunks = []
     try:
@@ -1028,7 +1048,11 @@ def _transcript_files(
         # Generations cached or backed up before a later export existed stay
         # admitted without it. Once present, it is part of the inventory, so
         # it cannot silently disappear from a backup either.
-        if suffix in LATER_TRANSCRIPT_OUTPUT_SUFFIXES and not os.path.lexists(path):
+        if (
+            not complete
+            and suffix in LATER_TRANSCRIPT_OUTPUT_SUFFIXES
+            and not os.path.lexists(path)
+        ):
             continue
         outputs.append(path)
     return outputs + sorted(chunks)
@@ -1061,7 +1085,7 @@ def _promote_transcripts(
     old_generation = _chunk_directory_generation(audio)
     new_generation = _chunk_directory_generation(staged)
     old_files = _transcript_files(audio, budget=budget)
-    new_files = _transcript_files(staged, budget=budget)
+    new_files = _transcript_files(staged, budget=budget, complete=True)
     old_file_generations = {
         path: _transcript_file_generation(path, budget)
         for path in [*old_files, audio.cache_metadata_path]
