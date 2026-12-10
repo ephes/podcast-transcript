@@ -46,6 +46,15 @@ def _clip_subtitles(
             yield cue._replace(start_ms=start - start_ms, end_ms=end - start_ms)
 
 
+def _offset_subtitles(
+    cues: Iterable[_ExportCue], offset_ms: int
+) -> Iterator[_ExportCue]:
+    for cue in cues:
+        end = cue.subtitle_end_ms + offset_ms
+        if end > 0:
+            yield cue._replace(start_ms=max(0, cue.start_ms + offset_ms), end_ms=end)
+
+
 def _load_export_cues(
     dote_path: Path, *, max_lines: int | None = None
 ) -> tuple[_ExportCue, ...]:
@@ -271,6 +280,12 @@ def export_cli() -> int:
         "milliseconds, with timestamps relative to START",
     )
     parser.add_argument(
+        "--offset-ms",
+        type=int,
+        metavar="MS",
+        help="VTT/SRT only: shift timestamps by signed milliseconds after clipping",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="Compare an existing SRT/VTT file byte for byte with this renderer's output.",
@@ -283,6 +298,8 @@ def export_cli() -> int:
     args = parser.parse_args()
     if args.speaker_labels and args.format not in {"vtt", "srt"}:
         parser.error("--speaker-labels requires --format vtt or srt")
+    if args.offset_ms is not None and args.format not in {"vtt", "srt"}:
+        parser.error("--offset-ms requires --format vtt or srt")
     if args.check and args.format not in {"vtt", "srt"}:
         parser.error("--check requires --format vtt or srt")
     if args.clip_ms is not None:
@@ -303,6 +320,8 @@ def export_cli() -> int:
             )
             if args.clip_ms is not None:
                 cues = _clip_subtitles(cues, start, end)
+            if args.offset_ms:
+                cues = _offset_subtitles(cues, args.offset_ms)
             render = partial(
                 _render_webvtt if args.format == "vtt" else _render_srt,
                 speaker_labels=args.speaker_labels,

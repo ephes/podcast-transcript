@@ -7,6 +7,8 @@ Unreleased
 
 ### Features
 
+- Adjust VTT and SRT subtitles for an added or shortened intro with `dote-export --offset-ms MS`. Export and `--check` apply the offset after clipping.
+
 - Include DOTe speaker designations in WebVTT and SRT with `dote-export --speaker-labels`, including clipped exports and byte-for-byte checks.
 
 - Check an existing SRT or VTT export after a DOTe edit with `dote-export --check`, including clip-relative subtitles. The check reports matching, different or missing output without replacing the file.

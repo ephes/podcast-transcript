@@ -417,3 +417,60 @@ def test_speaker_label_ending_in_hyphens_keeps_the_cue(tmp_path, export, fmt, ex
     assert lines[-1].replace("--&gt;", "-->") == expected
     if fmt == "vtt":
         assert sum("-->" in line for line in lines) == 1
+
+
+@pytest.mark.parametrize("fmt, separator", [("srt", ","), ("vtt", ".")])
+@pytest.mark.parametrize(
+    "offset, start, end",
+    [("+1500", "02.500", "03.500"), ("-1500", "00.000", "00.500")],
+)
+def test_offset_subtitles(tmp_path, source, export, fmt, separator, offset, start, end):
+    cue = {"startTime": "00:00:01,000", "endTime": "00:00:02,000", "text": "Hi"}
+    ending_at_cut = {
+        "startTime": "00:00:00,000",
+        "endTime": "00:00:01,500",
+        "text": "Intro",
+    }
+    source.write_text(json.dumps({"lines": [ending_at_cut, cue]}))
+    target = tmp_path / "out"
+    args = [source, "--format", fmt, target]
+    result = export(*args, "--offset-ms", offset)
+    assert result.returncode == 0, result.stderr
+    span = f"00:00:{start} --> 00:00:{end}".replace(".", separator)
+    rendered = target.read_text()
+    assert span in rendered
+    assert ("Intro" in rendered) == (offset == "+1500")
+    assert export(*args, "--offset-ms", offset, "--check").returncode == 0
+    assert export(*args, "--check").returncode == 4
+
+
+def test_offset_after_clip_preserves_visible_millisecond(tmp_path, clip_source, export):
+    target = tmp_path / "out"
+    args = [
+        clip_source,
+        "--format",
+        "srt",
+        "--offset-ms",
+        "-1999",
+        "--clip-ms",
+        "10000",
+        "12000",
+        target,
+    ]
+    result = export(*args)
+    assert result.returncode == 0, result.stderr
+    assert target.read_text() == (
+        "1\n00:00:00,000 --> 00:00:00,001\nRight\n\n"
+        "2\n00:00:00,000 --> 00:00:00,001\nRounded\n"
+    )
+    assert export(*args, "--check").returncode == 0
+
+
+@pytest.mark.parametrize("fmt", ["notes", "txt", "podlove"])
+def test_offset_rejects_other_formats(tmp_path, source, export, fmt):
+    target = tmp_path / "out"
+    target.write_bytes(b"previous")
+    result = export(source, "--format", fmt, target, "--offset-ms", "0")
+    assert result.returncode == 2
+    assert "--offset-ms requires" in result.stderr
+    assert target.read_bytes() == b"previous"
