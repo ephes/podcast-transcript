@@ -68,6 +68,32 @@ def test_export_matches_converter(tmp_path, source, export, fmt, converter):
     assert target.read_bytes() == expected.read_bytes()
 
 
+def test_notes_keep_one_absolute_timestamp_per_cue(tmp_path, source, export):
+    cues = [
+        {"startTime": start, "endTime": start, "text": text, **speaker}
+        for start, text, speaker in [
+            ("00:59:59,999", "One more thing…", {"speakerDesignation": "Zoë"}),
+            ("01:00:00,125", "Über den Fluss.\nWeiter?", {"speakerDesignation": "Zoë"}),
+            ("01:00:00,125", "Ja!", {"speakerDesignation": ""}),
+            ("01:00:01,000", "Danke.", {}),
+            ("01:00:02,000", "Gern.", {"speakerDesignation": " Zoë\nLee "}),
+            ("01:00:03,000", "Tschüss.", {"speakerDesignation": "\n"}),
+        ]
+    ]
+    source.write_text(json.dumps({"lines": cues}))
+    target = tmp_path / "notes.txt"
+    result = export(source, "--format", "notes", target)
+    assert result.returncode == 0, result.stderr
+    assert target.read_text(encoding="utf-8") == (
+        "[00:59:59.999] Zoë\nOne more thing…\n\n"
+        "[01:00:00.125] Zoë\nÜber den Fluss.\nWeiter?\n\n"
+        "[01:00:00.125]\nJa!\n\n"
+        "[01:00:01.000]\nDanke.\n\n"
+        "[01:00:02.000] Zoë Lee\nGern.\n\n"
+        "[01:00:03.000]\nTschüss.\n"
+    )
+
+
 @pytest.mark.parametrize("kind", ["invalid", "missing", "unknown-format", "directory"])
 def test_export_file_errors(tmp_path, source, export, kind):
     target = tmp_path / "output"

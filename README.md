@@ -335,12 +335,29 @@ To regenerate subtitles from your corrections, run:
 dote-export corrected.dote.json --format srt corrected.srt
 ```
 
-Choose `podlove`, `vtt`, `srt` or `txt` for Podlove JSON, WebVTT, SubRip or
-plain text. The command works offline with just the DOTe file. A successful export
+Choose `podlove`, `vtt`, `srt`, `txt` or `notes` for Podlove JSON, WebVTT, SubRip,
+plain text or timestamped conversation notes. The command works offline with just the DOTe file. A successful export
 replaces the destination and prints its path. An invalid transcript or a destination
 that refers to the source file exits with an error and preserves the existing files. If the
 new file is already in place but its directory cannot be synced, the command exits
 with status 3: the export is visible but may not survive a crash.
+
+To follow along with the recording, export one note per cue in transcript order.
+Each note starts with its absolute timestamp and the speaker designation, if present,
+on one header line. Each whitespace run in a designation, including line breaks, becomes one
+space; leading and trailing whitespace is dropped, and a blank designation is omitted.
+
+```shell
+dote-export corrected.dote.json --format notes notes.txt
+```
+
+```text
+[00:59:59.999] Zoë
+One more thing…
+
+[01:00:00.125]
+Go ahead.
+```
 
 To check subtitles after editing the DOTe file, run:
 

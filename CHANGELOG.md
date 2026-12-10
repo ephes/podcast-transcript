@@ -9,11 +9,13 @@ Unreleased
 
 - Check an existing SRT or VTT export after a DOTe edit with `dote-export --check`, including clip-relative subtitles. The check reports matching, different or missing output without replacing the file.
 
+- Export timestamped conversation notes with `dote-export --format notes`. Each cue keeps its text and optional speaker designation.
+
 - Export subtitles for an audio clip with `dote-export --clip-ms START END`. VTT and SRT trim overlapping cues and use clip-relative timestamps.
 
 - Add `transcribe --json` to print the format-to-path mapping for a successful transcription or last-success restore. Progress and diagnostics go to stderr.
 
-- Export a corrected DOTe transcript offline with `dote-export SOURCE --format {podlove,vtt,srt,txt} DESTINATION`.
+- Export a corrected DOTe transcript offline with `dote-export SOURCE --format {podlove,vtt,srt,txt,notes} DESTINATION`.
   It exits 1 when the export fails (a failure before publication, such as an invalid transcript,
   keeps existing files) and 3 when the destination was replaced but its directory could not be
   synced (durability uncertain).
