@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sysconfig
 
 import pytest
 
@@ -25,7 +26,7 @@ def source(tmp_path):
 
 @pytest.fixture
 def export(tmp_path):
-    executable = shutil.which("dote-export")
+    executable = shutil.which("dote-export", path=sysconfig.get_path("scripts"))
     assert executable is not None, "install the project's CLI before testing"
     # A regular file cannot hold settings, models or transcript caches.
     unavailable = tmp_path / "unavailable"
