@@ -266,3 +266,24 @@ def test_check_rejects_other_formats(tmp_path, source, export, fmt):
     assert result.returncode == 2
     assert "--check requires" in result.stderr
     assert not target.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory modes")
+def test_check_with_write_and_search_only_tempdir(
+    tmp_path, source, monkeypatch, capsys
+):
+    target = tmp_path / "out.vtt"
+    dote_export.convert_to_webvtt(source, target)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o300)
+    monkeypatch.setattr("tempfile.tempdir", str(scratch))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["dote-export", str(source), "--format", "vtt", str(target), "--check"],
+    )
+    try:
+        assert dote_export.export_cli() == 0
+        assert "Up to date" in capsys.readouterr().out
+    finally:
+        scratch.chmod(0o700)
