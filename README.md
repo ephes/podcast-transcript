@@ -342,6 +342,19 @@ that refers to the source file exits with an error and preserves the existing fi
 new file is already in place but its directory cannot be synced, the command exits
 with status 3: the export is visible but may not survive a crash.
 
+Use `--speaker-labels` to include each cue’s DOTe `speakerDesignation` in subtitles:
+
+```shell
+dote-export corrected.dote.json --format vtt --speaker-labels corrected.vtt
+```
+
+For two cues on tracks A and B, WebVTT writes `<v A>Hello.</v>` and
+`<v B>Hi!</v>`. SRT writes `A: Hello.` and `B: Hi!`. Label whitespace is
+collapsed to a single line. Missing or blank labels leave the cue text alone.
+WebVTT escapes markup characters in labels and adds a space after a trailing
+hyphen, so a label such as `Host--` cannot form the `-->` cue delimiter. SRT uses fullwidth angle brackets,
+braces and backslashes in labels so players display them as text.
+
 To follow along with the recording, export one note per cue in transcript order.
 Each note starts with its absolute timestamp and the speaker designation, if present,
 on one header line. Each whitespace run in a designation, including line breaks, becomes one
@@ -367,7 +380,7 @@ dote-export corrected.dote.json --format srt corrected.srt --check
 
 The check compares a regular subtitle file byte for byte with this renderer’s current
 output. Other valid subtitle formatting can therefore count as a difference. Use the same
-`--clip-ms` bounds as the original export. Exit 0 means the bytes match, 4 means they
+`--speaker-labels` setting and `--clip-ms` bounds as the original export. Exit 0 means the bytes match, 4 means they
 differ, and 5 means the destination is missing. The check leaves both paths untouched.
 To refresh stale subtitles, rerun the command without `--check`.
 
