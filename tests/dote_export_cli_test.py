@@ -76,6 +76,8 @@ def test_notes_keep_one_absolute_timestamp_per_cue(tmp_path, source, export):
             ("01:00:00,125", "Über den Fluss.\nWeiter?", {"speakerDesignation": "Zoë"}),
             ("01:00:00,125", "Ja!", {"speakerDesignation": ""}),
             ("01:00:01,000", "Danke.", {}),
+            ("01:00:02,000", "Gern.", {"speakerDesignation": " Zoë\nLee "}),
+            ("01:00:03,000", "Tschüss.", {"speakerDesignation": "\n"}),
         ]
     ]
     source.write_text(json.dumps({"lines": cues}))
@@ -86,7 +88,9 @@ def test_notes_keep_one_absolute_timestamp_per_cue(tmp_path, source, export):
         "[00:59:59.999] Zoë\nOne more thing…\n\n"
         "[01:00:00.125] Zoë\nÜber den Fluss.\nWeiter?\n\n"
         "[01:00:00.125]\nJa!\n\n"
-        "[01:00:01.000]\nDanke.\n"
+        "[01:00:01.000]\nDanke.\n\n"
+        "[01:00:02.000] Zoë Lee\nGern.\n\n"
+        "[01:00:03.000]\nTschüss.\n"
     )
 
 

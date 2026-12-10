@@ -186,7 +186,9 @@ def convert_to_notes(dote_path: Path, notes_path: Path) -> None:
                 if index:
                     write_complete(target.write, "\n")
                 timestamp = _format_timecode(cue.start_ms, separator=".")
-                speaker = f" {cue.speaker}" if cue.speaker else ""
+                # Keep the header on one line even if the designation has line breaks.
+                speaker = " ".join(cue.speaker.split()) if cue.speaker else ""
+                speaker = f" {speaker}" if speaker else ""
                 write_complete(target.write, f"[{timestamp}]{speaker}\n")
                 write_complete(target.write, cue.text)
                 if not cue.text.endswith("\n"):

@@ -343,7 +343,8 @@ new file is already in place but its directory cannot be synced, the command exi
 with status 3: the export is visible but may not survive a crash.
 
 To follow along with the recording, export one note per cue in transcript order.
-Each note starts with its absolute timestamp and the speaker designation, if present.
+Each note starts with its absolute timestamp and the speaker designation, if present,
+on one header line (line breaks in a designation become spaces).
 
 ```shell
 dote-export corrected.dote.json --format notes notes.txt
