@@ -498,6 +498,8 @@ def test_package_exposes_backends_lazily():
             "-c",
             "import podcast_transcript, sys; "
             "assert 'podcast_transcript.backends' not in sys.modules; "
+            "assert getattr(podcast_transcript, 'config.missing', None) is None; "
+            "assert 'podcast_transcript.config' not in sys.modules; "
             "print(podcast_transcript.backends.WhisperCpp.__name__)",
         ],
         capture_output=True,

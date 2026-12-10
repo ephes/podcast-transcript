@@ -33,7 +33,13 @@ def __getattr__(name: str):
 
         return getattr(audio, name)
     # Submodules such as ``backends`` stay reachable as package attributes.
-    if not name.startswith("_") and importlib.util.find_spec(f"{__name__}.{name}"):
+    # Only plain identifiers name a direct submodule; dotted or private names
+    # must not import anything.
+    if (
+        name.isidentifier()
+        and not name.startswith("_")
+        and importlib.util.find_spec(f"{__name__}.{name}")
+    ):
         return importlib.import_module(f".{name}", __name__)
     raise AttributeError(name)
 
