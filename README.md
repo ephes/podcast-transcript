@@ -344,7 +344,8 @@ with status 3: the export is visible but may not survive a crash.
 
 To follow along with the recording, export one note per cue in transcript order.
 Each note starts with its absolute timestamp and the speaker designation, if present,
-on one header line (line breaks in a designation become spaces).
+on one header line. Each whitespace run in a designation, including line breaks, becomes one
+space; leading and trailing whitespace is dropped, and a blank designation is omitted.
 
 ```shell
 dote-export corrected.dote.json --format notes notes.txt
