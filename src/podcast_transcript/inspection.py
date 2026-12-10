@@ -133,7 +133,11 @@ def show_config(args: argparse.Namespace) -> int:
         elif backend == "mlx" and importlib.util.find_spec("mlx_whisper") is None:
             raise RuntimeError("MLX backend dependencies are not installed.")
     except RuntimeError as error:
-        print(f"Tool preflight: {show(error)}")
+        # The diagnostic may quote the model path as an escaped literal whose
+        # escaping depends on the whole path, so check the raw path instead.
+        model_path = str(settings.whisper_cpp_models_dir / model)
+        hidden = backend == "whisper-cpp" and show(model_path) == "[redacted]"
+        print(f"Tool preflight: {'[redacted]' if hidden else show(error)}")
         return 1
     print("Tool preflight: OK")
     return 0

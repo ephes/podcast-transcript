@@ -747,3 +747,16 @@ def test_show_config_withholds_values_with_overlapping_or_escaped_keys(
         assert "Tool preflight: [redacted]" in lines
         for secret in ("private-suffix", "slash-key"):
             assert secret not in result.stdout + result.stderr
+
+
+def test_show_config_preflight_checks_raw_model_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXHELM_API_KEY", "quote'key")
+    monkeypatch.setenv("TRANSCRIPT_MODEL_NAME", "a\"b\tquote'key.bin")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for tool in ("ffmpeg", "ffprobe", "whisper-cli"):
+        (tmp_path / tool).touch(mode=0o700)
+    result = inspect_cli("--show-config", "--backend", "whisper-cpp")
+    assert result.returncode == 1
+    assert "Tool preflight: [redacted]" in result.stdout.splitlines()
+    assert "key" not in (result.stdout + result.stderr).replace("_API_KEY", "")
