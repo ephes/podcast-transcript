@@ -760,3 +760,28 @@ def test_show_config_preflight_checks_raw_model_path(tmp_path, monkeypatch):
     assert result.returncode == 1
     assert "Tool preflight: [redacted]" in result.stdout.splitlines()
     assert "key" not in (result.stdout + result.stderr).replace("_API_KEY", "")
+
+
+def test_cli_interrupt_while_reporting_restore(monkeypatch, capsys):
+    def interrupted(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sys, "argv", ["transcribe", "--restore-last-success", "source"])
+    monkeypatch.setattr(
+        podcast_transcript, "restore_last_success", lambda _: {"txt": "out.txt"}
+    )
+    monkeypatch.setattr(podcast_transcript, "print_output_path", interrupted)
+    with pytest.raises(SystemExit) as error:
+        podcast_transcript.transcribe_cli()
+    assert error.value.code == 130
+    assert "Aborted." in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("mode", [["--show-config"], ["--show-cache", "source.wav"]])
+def test_json_rejects_inspection_modes(tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("TRANSCRIPT_DIR", str(tmp_path / "out"))
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path / "home"))
+    result = inspect_cli("--json", *mode)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "--json applies only to" in result.stderr

@@ -291,6 +291,16 @@ The count applies to whisper-cpp CPU processing; GPU processing ignores it. The 
 Progress lines on stdout show printable paths literally, including brackets and emoji shortcodes.
 Use `--quiet` to suppress progress while keeping output paths, completion messages and diagnostics.
 
+For scripts, use `transcribe --json "episode 1.mp3" > paths.json` or
+`transcribe --json --restore-last-success "episode 1.mp3" > paths.json`.
+On success, stdout contains one JSON object. Its keys are the returned format
+labels and its values are the corresponding file paths, including spaces and Unicode.
+Progress and diagnostics go to stderr. On failure the command exits nonzero and
+stdout stays empty when transcription or restore fails. Check the exit status before reading the object.
+On Unix, paths containing undecodable bytes use Python surrogate escapes in JSON.
+Use Python’s `json.load` and `os.fsencode` to recover those original bytes.
+`--json` cannot be combined with `--show-cache` or `--show-config`.
+
 Press Ctrl-C during transcription to cancel. The CLI prints `Aborted.` and exits with status 130.
 
 Example:
@@ -659,7 +669,7 @@ invalid DOTe cache and regenerate its combined exports before retrying.
 
 ## Output Formats
 
-Transcription and `--restore-last-success` report one path per published format using the same
+By default, transcription and `--restore-last-success` report one path per published format using the same
 labels and file suffixes. Each path is printed literally on one line after its label, without Rich
 markup, emoji, styling or line wrapping, so names such as `[bold]Mix[/bold]` or long paths can be
 copied from stdout unchanged. A path that Python's `str.isprintable()` rejects (tabs, line breaks and other
