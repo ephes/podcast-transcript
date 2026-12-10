@@ -84,7 +84,7 @@ def test_sigint_during_transcription(tmp_path, release_failed):
         timeout=15,
     )
     assert result.returncode == 130
-    assert "Abgebrochen" in result.stderr
+    assert "Aborted." in result.stderr
     assert (
         "Could not release the episode cache lock." in result.stderr
     ) == release_failed

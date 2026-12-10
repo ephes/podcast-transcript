@@ -19,7 +19,7 @@ Unreleased
 
 ### Fixes
 
-- Ctrl-C during transcription prints `Abgebrochen` and exits with status 130. A lock-release warning remains visible if cleanup fails.
+- Ctrl-C during transcription prints `Aborted.` and exits with status 130. A lock-release warning remains visible if cleanup fails.
 
 - Handle CLI help, version and argument errors before loading settings or creating directories.
   Check whisper-cli and the selected local model before downloading or preparing audio.

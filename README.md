@@ -275,7 +275,7 @@ Other backends print a warning when you supply `--processors`.
 The count applies to whisper-cpp CPU processing; GPU processing ignores it. The public
 `WhisperCpp` constructor enforces the same positive-integer requirement.
 
-Press Ctrl-C during transcription to cancel. The CLI prints `Abgebrochen` and exits with status 130.
+Press Ctrl-C during transcription to cancel. The CLI prints `Aborted.` and exits with status 130.
 
 Example:
 

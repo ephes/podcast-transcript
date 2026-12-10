@@ -303,7 +303,7 @@ def transcribe_cli():
         console.print("[green]Transcription complete![/green]")
         exit(0)
     except KeyboardInterrupt as exc:
-        print("Abgebrochen", file=sys.stderr)
+        print("Aborted.", file=sys.stderr)
         if _EPISODE_LOCK_RELEASE_WARNING in getattr(exc, "__notes__", ()):
             print(_EPISODE_LOCK_RELEASE_WARNING, file=sys.stderr)
         sys.exit(130)
