@@ -380,7 +380,7 @@ dote-export corrected.dote.json --format srt corrected.srt --check
 
 The check compares a regular subtitle file byte for byte with this renderer’s current
 output. Other valid subtitle formatting can therefore count as a difference. Use the same
-`--speaker-labels` setting and `--clip-ms` bounds as the original export. Exit 0 means the bytes match, 4 means they
+`--speaker-labels`, `--clip-ms` and `--offset-ms` options as the original export. Exit 0 means the bytes match, 4 means they
 differ, and 5 means the destination is missing. The check leaves both paths untouched.
 To refresh stale subtitles, rerun the command without `--check`.
 
@@ -394,6 +394,24 @@ VTT and SRT accept integer milliseconds with `0 <= START < END`. Cues that
 overlap the clip are trimmed and timed from its start. A cue starting at END
 is omitted. Rounded zero-duration cues keep their usual one-millisecond display
 within the clip. SRT numbers the exported cues from 1.
+
+If you added 1.5 seconds of intro audio, shift the subtitles later. A cue at
+1–2 seconds will appear at 2.5–3.5 seconds.
+
+```shell
+dote-export corrected.dote.json --format vtt --offset-ms +1500 longer-intro.vtt
+```
+
+If you removed 1.5 seconds from the beginning, shift the subtitles earlier.
+The same cue will appear at 0–0.5 seconds.
+
+```shell
+dote-export corrected.dote.json --format srt --offset-ms -1500 shorter-intro.srt
+```
+
+With both options, the exporter clips and rebases the cues first, then applies
+the offset. Shifted cues that end at or before zero are omitted. Cues that
+cross zero start at zero.
 
 ## Detailed Steps
 
