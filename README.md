@@ -36,9 +36,10 @@ A simple command-line tool to generate transcripts for podcast episodes or other
 
 - Python >=3.11
   - MLX backend (via `mlx-whisper`) requires macOS on Apple Silicon and a Python version supported by the `mlx-whisper` / `torch` wheels.
-- [ffmpeg](https://ffmpeg.org/) installed and available in your system’s PATH.
-- For the default `whisper-cpp` backend: `whisper-cli` on PATH and a model in
-  `TRANSCRIPT_HOME/whisper-cpp-models` (see [Configuration](#configuration)).
+- [ffmpeg](https://ffmpeg.org/) installed and available in your system’s PATH for transcription.
+  `--help`, `--version` and `--restore-last-success` work without it.
+- For the default `whisper-cpp` backend: `whisper-cli` on PATH and a model file, by name in
+  `TRANSCRIPT_HOME/whisper-cpp-models` or as an absolute path (see [Configuration](#configuration)).
 - Local `whisper-cpp` and MLX backends need no API credentials. Only `--backend groq` requires
   a [Groq API key](https://groq.com/); `--backend voxhelm` requires a Voxhelm API base and key.
 

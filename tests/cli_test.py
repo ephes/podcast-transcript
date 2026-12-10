@@ -477,3 +477,55 @@ def test_cli_preflight_stops_before_source_access(
         else missing
     )
     assert expected in capsys.readouterr().out
+
+
+def test_cli_version_without_package_metadata(monkeypatch, capsys):
+    def missing(_name):
+        raise podcast_transcript.PackageNotFoundError("podcast-transcript")
+
+    monkeypatch.setattr(podcast_transcript, "version", missing)
+    monkeypatch.setattr(sys, "argv", ["transcribe", "--version"])
+    with pytest.raises(SystemExit) as result:
+        podcast_transcript.transcribe_cli()
+    assert result.value.code == 0
+    assert "unknown" in capsys.readouterr().out
+
+
+def test_package_exposes_backends_lazily():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import podcast_transcript, sys; "
+            "assert 'podcast_transcript.backends' not in sys.modules; "
+            "print(podcast_transcript.backends.WhisperCpp.__name__)",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "WhisperCpp"
+
+
+def test_cli_model_preflight_shows_unprintable_path_literally(
+    tmp_path, monkeypatch, capsys
+):
+    from podcast_transcript import settings
+
+    monkeypatch.setattr(settings, "transcript_home", tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for command in ("ffmpeg", "whisper-cli"):
+        (tmp_path / command).touch(mode=0o700)
+    monkeypatch.setattr(
+        podcast_transcript, "transcribe", lambda *_: pytest.fail("pipeline started")
+    )
+    model = ":smile:\nmodel.bin"
+    monkeypatch.setattr(
+        sys, "argv", ["transcribe", "--model", model, "https://example.test/a.mp3"]
+    )
+    with pytest.raises(SystemExit) as result:
+        podcast_transcript.transcribe_cli()
+    assert result.value.code == 1
+    output = capsys.readouterr().out
+    assert repr(str(settings.whisper_cpp_models_dir / model)) in output

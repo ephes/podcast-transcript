@@ -6,8 +6,10 @@ from rich.console import Console
 from rich.text import Text
 
 from copy import copy
-from importlib.metadata import version
+import importlib
+from importlib.metadata import PackageNotFoundError, version
 import shutil
+import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -30,7 +32,34 @@ def __getattr__(name: str):
         from . import audio
 
         return getattr(audio, name)
+    # Submodules such as ``backends`` stay reachable as package attributes.
+    if not name.startswith("_") and importlib.util.find_spec(f"{__name__}.{name}"):
+        return importlib.import_module(f".{name}", __name__)
     raise AttributeError(name)
+
+
+class PackageVersionAction(argparse.Action):
+    """Print the installed package version, looked up only when requested."""
+
+    def __init__(self, option_strings, dest=argparse.SUPPRESS, **kwargs):
+        kwargs.setdefault("help", "show the installed version and exit")
+        super().__init__(
+            option_strings, dest, nargs=0, default=argparse.SUPPRESS, **kwargs
+        )
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        try:
+            installed = version("podcast-transcript")
+        except PackageNotFoundError:
+            installed = "unknown (package metadata not found)"
+        sys.stdout.write(f"{parser.prog} {installed}\n")
+        parser.exit()
+
+
+def display_path(path: object) -> str:
+    """Show a path on one line, as a string literal when it is not printable."""
+    shown = str(path)
+    return shown if shown.isprintable() else repr(shown)
 
 
 def groq_from_settings(my_settings: Settings) -> backends.Groq:
@@ -94,7 +123,8 @@ def whisper_cpp_from_settings_and_args(
         )
     if backend.model_path.is_symlink() or not backend.model_path.is_file():
         raise RuntimeError(
-            f"Expected a regular whisper-cpp model file at {backend.model_path}."
+            "Expected a regular whisper-cpp model file at "
+            f"{display_path(backend.model_path)}."
         )
     return backend
 
@@ -123,13 +153,10 @@ def print_output_path(
     shown on one line as they are (tabs, line breaks, escape sequences,
     undecodable bytes) is printed as a Python string literal instead.
     """
-    shown = str(path)
-    if not shown.isprintable():
-        shown = repr(shown)
     text = Text()
     text.append(label, style=label_style)
     text.append(" ")
-    text.append(shown)
+    text.append(display_path(path))
     console.print(text, soft_wrap=True)
 
 
@@ -143,8 +170,7 @@ def transcribe_cli():
 
     parser.add_argument(
         "--version",
-        action="version",
-        version=f"%(prog)s {version('podcast-transcript')}",
+        action=PackageVersionAction,
     )
     parser.add_argument(
         "--language", help="Transcription language (overrides TRANSCRIPT_LANGUAGE)."
@@ -261,6 +287,7 @@ def transcribe_cli():
             f"Error during transcription: {safe_diagnostic(str(e))}",
             style="red",
             markup=False,
+            emoji=False,
             soft_wrap=True,
         )
         if _EPISODE_LOCK_RELEASE_WARNING in getattr(e, "__notes__", ()):
