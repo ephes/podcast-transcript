@@ -10,7 +10,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import display_path
-from .safe_io import atomic_output, write_complete, write_text_atomic
+from .safe_io import (
+    PublicationUncertainError,
+    atomic_output,
+    write_complete,
+    write_text_atomic,
+)
 from .transcript_validation import _format_timecode, _iter_dote_file_cues
 
 
@@ -40,10 +45,14 @@ def _load_standalone_export_cues(
     dote_path: Path, output_path: Path
 ) -> tuple[_ExportCue, ...]:
     cues = _load_export_cues(dote_path)
-    try:
-        aliases_source = dote_path.samefile(output_path)
-    except FileNotFoundError:
-        aliases_source = False
+    # realpath resolves symlinks of existing components and applies ".." after
+    # missing ones as the later mkdir will, so "new/../source" is caught too.
+    aliases_source = os.path.realpath(dote_path) == os.path.realpath(output_path)
+    if not aliases_source:
+        try:
+            aliases_source = dote_path.samefile(output_path)
+        except FileNotFoundError:
+            aliases_source = False
     if aliases_source:
         raise ValueError("DOTe export requires a destination distinct from the source.")
     return cues
@@ -158,6 +167,14 @@ def export_cli() -> int:
     args = parser.parse_args()
     try:
         converters[args.format](args.source, args.destination)
+    except PublicationUncertainError as exc:
+        # The export already replaced the destination; only its durability is unknown.
+        print(
+            f"Exported {display_path(args.destination)}, but it may not survive a crash: "
+            f"{display_path(exc)}",
+            file=sys.stderr,
+        )
+        return 3
     except (OSError, ValueError, RuntimeError) as exc:
         print(
             f"Cannot export {display_path(args.source)} to {display_path(args.destination)}: {display_path(exc)}",

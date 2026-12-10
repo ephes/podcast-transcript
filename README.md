@@ -315,7 +315,9 @@ dote-export corrected.dote.json --format srt corrected.srt
 Choose `podlove`, `vtt`, `srt` or `txt` for Podlove JSON, WebVTT, SubRip or
 plain text. The command works offline with just the DOTe file. A successful export
 replaces the destination and prints its path. An invalid transcript or a destination
-that refers to the source file exits with an error and preserves the existing files.
+that refers to the source file exits with an error and preserves the existing files. If the
+new file is already in place but its directory cannot be synced, the command exits
+with status 3: the export is visible but may not survive a crash.
 
 ## Detailed Steps
 

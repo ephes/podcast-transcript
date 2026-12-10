@@ -4,11 +4,13 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import sysconfig
 
 import pytest
 
-from podcast_transcript import single_track
+from podcast_transcript import dote_export, single_track
+from podcast_transcript.safe_io import PublicationUncertainError
 
 
 @pytest.fixture
@@ -83,12 +85,14 @@ def test_export_file_errors(tmp_path, source, export, kind):
     assert target.read_bytes() == b"previous"
 
 
-@pytest.mark.parametrize("kind", ["same", "hardlink", "symlink"])
+@pytest.mark.parametrize("kind", ["same", "hardlink", "symlink", "missing-dir-dotdot"])
 def test_export_refuses_source_alias(tmp_path, source, export, kind):
     original = source.read_bytes()
     target = tmp_path / "alias"
     if kind == "same":
         target = source
+    elif kind == "missing-dir-dotdot":
+        target = tmp_path / "new-directory" / ".." / source.name
     elif kind == "hardlink":
         target.hardlink_to(source)
     else:
@@ -96,5 +100,27 @@ def test_export_refuses_source_alias(tmp_path, source, export, kind):
     result = export(source, "--format", "txt", target)
     assert result.returncode == 1
     assert "distinct from the source" in result.stderr
-    assert target.samefile(source)
+    if kind == "missing-dir-dotdot":
+        assert not (tmp_path / "new-directory").exists()
+    else:
+        assert target.samefile(source)
     assert source.read_bytes() == original
+
+
+def test_uncertain_publication_has_its_own_exit_status(
+    tmp_path, source, monkeypatch, capsys
+):
+    target = tmp_path / "out.txt"
+
+    def publish_then_fail_sync(dote_path, output_path):
+        output_path.write_text("new")
+        raise PublicationUncertainError(output_path, output_path.parent)
+
+    monkeypatch.setattr(dote_export, "convert_to_plaintext", publish_then_fail_sync)
+    monkeypatch.setattr(
+        sys, "argv", ["dote-export", str(source), "--format", "txt", str(target)]
+    )
+
+    assert dote_export.export_cli() == 3
+    assert "may not survive a crash" in capsys.readouterr().err
+    assert target.read_text() == "new"
