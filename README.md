@@ -258,7 +258,7 @@ transcribe --version
 
 Use `transcribe --show-config` to see the effective settings and their sources. You can try
 overrides such as `transcribe --show-config --backend mlx --language de` before transcribing.
-API keys appear as set or not set, and other values that contain a key are redacted. The tool preflight checks ffmpeg, ffprobe and the selected
+API keys appear as set or not set, and any other value that contains a key is shown as `[redacted]`. The tool preflight checks ffmpeg, ffprobe and the selected
 local backend's requirements. Invalid timeout or byte limits are reported by setting name.
 Exit 1 indicates an inspection or tool-check failure.
 

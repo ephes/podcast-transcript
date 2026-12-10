@@ -77,12 +77,14 @@ def show_config(args: argparse.Namespace) -> int:
         key for key in (settings.groq_api_key, settings.voxhelm_api_key) if key
     }
 
+    # Diagnostics may already show a path as an escaped string literal.
+    forms = {form for key in keys for form in (key, repr(key)[1:-1])}
+
     def show(value: object) -> str:
         shown = str(value)
-        for key in keys:
-            shown = shown.replace(key, "[redacted]")
-        if any(key in unquote(shown) for key in keys):
-            # A percent-encoded key cannot be replaced in place.
+        # Withhold the whole value: partial replacement of overlapping or
+        # encoded keys could leave a recoverable remainder.
+        if any(form in text for form in forms for text in (shown, unquote(shown))):
             return "[redacted]"
         return display_path(shown)
 

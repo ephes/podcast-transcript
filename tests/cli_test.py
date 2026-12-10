@@ -720,7 +720,30 @@ def test_show_config_redacts_overridden_and_encoded_keys(tmp_path, monkeypatch):
     monkeypatch.setenv("VOXHELM_API_BASE", "https://example.test/%63urrent-secret/v1")
     result = inspect_cli("--show-config")
     output = result.stdout + result.stderr
-    assert "TRANSCRIPT_PROMPT = about [redacted] (.env)" in result.stdout.splitlines()
+    assert "TRANSCRIPT_PROMPT = [redacted] (.env)" in result.stdout.splitlines()
     assert "VOXHELM_API_BASE = [redacted] (environment)" in result.stdout.splitlines()
     for secret in ("overridden-secret", "urrent-secret"):
         assert secret not in output
+
+
+def test_show_config_withholds_values_with_overlapping_or_escaped_keys(
+    tmp_path, monkeypatch
+):
+    (tmp_path / ".env").write_text("GROQ_API_KEY=gsk_\n")
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path))
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_private-suffix")
+    monkeypatch.setenv("VOXHELM_API_KEY", "back\\slash-key")
+    monkeypatch.setenv("TRANSCRIPT_PROMPT", "about gsk_private-suffix")
+    monkeypatch.setenv("TRANSCRIPT_MODEL_NAME", "tab\tback\\slash-key.bin")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for tool in ("ffmpeg", "ffprobe", "whisper-cli"):
+        (tmp_path / tool).touch(mode=0o700)
+    for seed in ("0", "1", "2", "3"):
+        monkeypatch.setenv("PYTHONHASHSEED", seed)
+        result = inspect_cli("--show-config", "--backend", "whisper-cpp")
+        lines = result.stdout.splitlines()
+        assert "TRANSCRIPT_PROMPT = [redacted] (environment)" in lines
+        assert "TRANSCRIPT_MODEL_NAME = [redacted] (environment)" in lines
+        assert "Tool preflight: [redacted]" in lines
+        for secret in ("private-suffix", "slash-key"):
+            assert secret not in result.stdout + result.stderr
