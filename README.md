@@ -351,7 +351,8 @@ dote-export corrected.dote.json --format vtt --speaker-labels corrected.vtt
 For two cues on tracks A and B, WebVTT writes `<v A>Hello.</v>` and
 `<v B>Hi!</v>`. SRT writes `A: Hello.` and `B: Hi!`. Label whitespace is
 collapsed to a single line. Missing or blank labels leave the cue text alone.
-WebVTT escapes markup characters in labels. SRT uses fullwidth angle brackets,
+WebVTT escapes markup characters in labels and adds a space after a trailing
+hyphen, so a label such as `Host--` cannot form the `-->` cue delimiter. SRT uses fullwidth angle brackets,
 braces and backslashes in labels so players display them as text.
 
 To follow along with the recording, export one note per cue in transcript order.

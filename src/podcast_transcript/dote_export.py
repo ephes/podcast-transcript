@@ -140,7 +140,12 @@ def _render_webvtt(
         span = _cue_span(cue, separator=".")
         text = escape(text, quote=False)
         if speaker_labels and (speaker := _subtitle_speaker(cue)):
-            text = f"<v {escape(speaker, quote=False)}>{text}</v>"
+            label = escape(speaker, quote=False)
+            # A label ending in "-" would form "-->" with the closing ">".
+            # Parsers strip the annotation, so the space keeps the label intact.
+            if label.endswith("-"):
+                label += " "
+            text = f"<v {label}>{text}</v>"
         write_complete(target.write, f"\n{span}\n{text}\n")
 
 

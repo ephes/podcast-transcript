@@ -356,7 +356,7 @@ def test_subtitle_speaker_labels(tmp_path, source, export, fmt, clipped):
         args.extend(["--clip-ms", "500", "3500"])
     result = export(*args, "--speaker-labels")
     assert result.returncode == 0, result.stderr
-    blocks = target.read_text().rstrip("\n").split("\n\n")
+    blocks = target.read_text(encoding="utf-8").rstrip("\n").split("\n\n")
     if fmt == "vtt":
         assert blocks.pop(0) == "WEBVTT"
         expected = [
@@ -387,3 +387,33 @@ def test_speaker_labels_require_subtitles(tmp_path, source, export, fmt):
     assert result.returncode == 2
     assert "--speaker-labels requires" in result.stderr
     assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    ("fmt", "expected"),
+    [("vtt", "<v Host-- >Hello --> there</v>"), ("srt", "Host--: Hello --> there")],
+)
+def test_speaker_label_ending_in_hyphens_keeps_the_cue(tmp_path, export, fmt, expected):
+    source = tmp_path / "hyphen.dote.json"
+    source.write_text(
+        json.dumps(
+            {
+                "lines": [
+                    {
+                        "startTime": "00:00:00,000",
+                        "endTime": "00:00:01,000",
+                        "speakerDesignation": "Host--",
+                        "text": "Hello --> there",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    target = tmp_path / "subtitles"
+    result = export(source, "--format", fmt, target, "--speaker-labels")
+    assert result.returncode == 0, result.stderr
+    lines = target.read_text(encoding="utf-8").splitlines()
+    assert lines[-1].replace("--&gt;", "-->") == expected
+    if fmt == "vtt":
+        assert sum("-->" in line for line in lines) == 1
