@@ -121,6 +121,7 @@ def test_invalid_configured_backend_precedes_media_checks(tmp_path):
     assert not result.stdout
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX printf and sh")
 @pytest.mark.parametrize("closed_stderr", [False, True])
 @pytest.mark.parametrize("restore", [False, True])
 @pytest.mark.parametrize("fail", [False, True])

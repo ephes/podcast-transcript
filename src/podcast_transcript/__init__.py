@@ -203,7 +203,8 @@ def _divert_stdout_to_stderr() -> int:
         if null != 2:
             os.dup2(null, 2)
             os.close(null)
-        sys.stderr = open(2, "w", closefd=False)
+        os.set_inheritable(2, True)
+        sys.stderr = open(2, "w", errors="backslashreplace", closefd=False)
     result_fd = os.dup(1)  # Not inherited by child processes.
     os.dup2(2, 1)
     sys.stdout = sys.stderr
