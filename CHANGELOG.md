@@ -5,11 +5,15 @@ Unreleased
 
 - Python 3.11 or newer is required for filelock 4.3.3 or later, which fixes security issues in episode locking. The episode lock no longer falls back to a marker file: on Unix a transcript directory whose file system lacks `flock`, and any platform where filelock offers only a marker-file lock, now fails with an error instead of using a lock that could survive a crash. Python 3.10 users will no longer receive package updates.
 
+### Features
+
+- Use `--language` and `--model` to override backend settings for one transcription.
+  Use `--version` to display the installed package version.
+
 ### Fixes
 
 - Handle CLI help, version and argument errors before loading settings or creating directories.
   Check whisper-cli and the selected local model before downloading or preparing audio.
-  Use `--language` and `--model` to override backend settings for one transcription.
 
 - Print transcript output paths literally after a successful transcription or `--restore-last-success`: Rich markup such as `[bold]` or emoji codes in directory names are no longer interpreted, and long paths are no longer split across lines. Paths that Python's `str.isprintable()` rejects (control characters such as tabs or line breaks, undecodable bytes, spaces other than the ASCII space) are printed as a quoted Python string literal with escapes. The labels are unchanged.
 

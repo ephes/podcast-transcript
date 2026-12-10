@@ -252,7 +252,8 @@ transcribe --version
 For transcription, `--language` and `--model` override the corresponding environment and
 `.env` settings for this invocation. The selected model and language identify the transcript cache.
 Before accessing the source, the default backend checks for `whisper-cli` on PATH and a regular
-model file at `TRANSCRIPT_HOME/whisper-cpp-models/<model>`. Local restore needs no media tools.
+model file. Relative model paths resolve from `TRANSCRIPT_HOME/whisper-cpp-models/`;
+an absolute path selects the file directly. Local restore needs no media tools.
 
 `--processors` accepts a positive integer (1 or greater, default 4), with no upper cap.
 Invalid values fail at argument parsing before backend construction or audio preparation.
