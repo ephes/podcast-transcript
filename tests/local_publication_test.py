@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from podcast_transcript import audio, config, safe_io
+from podcast_transcript import audio, directories, safe_io
 from podcast_transcript.config import settings
 from podcast_transcript.json_input import load_control_json
 
@@ -222,7 +222,7 @@ def test_concurrent_output_checks_parent_before_publishing(tmp_path, monkeypatch
     first = directory / "first.txt"
     second = directory / "second.txt"
     mkdir = Path.mkdir
-    sync_directory = config.sync_directory
+    sync_directory = directories.sync_directory
     sync_error = OSError(errno.EIO, "synthetic parent sync failure")
 
     def fail_parent_sync(path):
@@ -240,7 +240,7 @@ def test_concurrent_output_checks_parent_before_publishing(tmp_path, monkeypatch
             assert not second.exists()
 
     monkeypatch.setattr(Path, "mkdir", mkdir_then_publish)
-    monkeypatch.setattr(config, "sync_directory", fail_parent_sync)
+    monkeypatch.setattr(directories, "sync_directory", fail_parent_sync)
     with pytest.raises(OSError, match="Durability is uncertain") as raised:
         safe_io.write_text_atomic(first, "first writer")
     assert raised.value.__cause__ is sync_error
@@ -251,7 +251,7 @@ def test_output_retry_checks_parent_of_retained_directory(tmp_path, monkeypatch)
     directory = tmp_path / "transcripts"
     previous = directory / "previous.txt"
     target = directory / "result.txt"
-    sync_directory = config.sync_directory
+    sync_directory = directories.sync_directory
     sync_error = OSError(errno.EIO, "synthetic parent sync failure")
 
     def fail_parent_sync(path):
@@ -262,7 +262,7 @@ def test_output_retry_checks_parent_of_retained_directory(tmp_path, monkeypatch)
         sync_directory(path)
 
     with monkeypatch.context() as patch:
-        patch.setattr(config, "sync_directory", fail_parent_sync)
+        patch.setattr(directories, "sync_directory", fail_parent_sync)
         for _ in range(2):
             with pytest.raises(OSError, match="Durability is uncertain") as raised:
                 safe_io.write_text_atomic(target, "complete")
@@ -632,7 +632,7 @@ def test_published_output_when_directory_close_fails(
         raise OSError(errno.EIO, "synthetic close failure")
 
     monkeypatch.setattr(
-        config,
+        directories,
         "os",
         SimpleNamespace(
             **{**vars(os), "open": open_directory, "fsync": sync, "close": close}

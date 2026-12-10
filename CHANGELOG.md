@@ -7,6 +7,8 @@ Unreleased
 
 ### Features
 
+- Export a corrected DOTe transcript offline with `dote-export SOURCE --format {podlove,vtt,srt,txt} DESTINATION`.
+
 - Set `TRANSCRIPT_BACKEND` in the environment or `.env` to choose a default backend.
   Override it per run with `--backend`. Supplying `--processors` with another backend prints a warning.
 

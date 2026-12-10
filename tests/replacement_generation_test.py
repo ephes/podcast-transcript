@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from podcast_transcript import audio, single_track
+from podcast_transcript import audio, dote_export, single_track
 from single_track_test import RecordingBackend
 
 
@@ -213,7 +213,7 @@ def test_killed_promotion_restores_last_success_without_backend(
     script = """
 import os, signal, sys, json
 from pathlib import Path
-from podcast_transcript import audio, single_track
+from podcast_transcript import audio, dote_export, single_track
 from podcast_transcript.backends import TranscriptionBackend
 single_track.settings.transcript_dir = Path(sys.argv[1])
 single_track.Audio.prepare_audio_for_transcription = lambda self: sorted(self.episode_chunks_dir.glob("chunk_*.mp3"))
@@ -526,7 +526,7 @@ def test_missing_export_repair_checks_episode_line_limit(episode, monkeypatch, m
     legacy["lines"].append(legacy["lines"][-1])
     oversized = json.dumps(legacy).encode("utf-8")
     dote.write_bytes(oversized)
-    export_cue = mocker.spy(single_track, "_ExportCue")
+    export_cue = mocker.spy(dote_export, "_ExportCue")
     backend = RecordingBackend("old", "unused")
 
     with pytest.raises(ValueError, match="episode line limit") as error:
@@ -564,14 +564,14 @@ def test_missing_exports_use_one_dote_snapshot(episode, monkeypatch):
     replacement = dote.with_name("updated.dote.json")
     replacement.write_text(json.dumps(updated))
 
-    write = single_track.write_text_atomic
+    write = dote_export.write_text_atomic
 
     def replace_dote_after_podlove(path, content):
         write(path, content)
         if path == podlove:
             replacement.replace(dote)
 
-    monkeypatch.setattr(single_track, "write_text_atomic", replace_dote_after_podlove)
+    monkeypatch.setattr(dote_export, "write_text_atomic", replace_dote_after_podlove)
     backend = RecordingBackend("old", "unused")
     single_track.transcribe(store.url, backend)
 

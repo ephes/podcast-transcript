@@ -49,14 +49,14 @@ def test_groq_key_from_environment_overrides_env_file(tmp_path, monkeypatch):
 
 
 def test_settings_startup_does_not_sync_existing_directories(tmp_path, monkeypatch):
-    from podcast_transcript import config
+    from podcast_transcript import directories
 
     home = tmp_path / "home"
     (home / "transcripts").mkdir(parents=True)
     monkeypatch.setenv("TRANSCRIPT_HOME", str(home))
     monkeypatch.setenv("TRANSCRIPT_DIR", str(home / "transcripts"))
     synced = []
-    monkeypatch.setattr(config, "sync_directory", synced.append)
+    monkeypatch.setattr(directories, "sync_directory", synced.append)
 
     Settings()
 
@@ -64,13 +64,13 @@ def test_settings_startup_does_not_sync_existing_directories(tmp_path, monkeypat
 
 
 def test_settings_startup_syncs_new_directories(tmp_path, monkeypatch):
-    from podcast_transcript import config
+    from podcast_transcript import directories
 
     home = tmp_path / "home"
     monkeypatch.setenv("TRANSCRIPT_HOME", str(home))
     monkeypatch.setenv("TRANSCRIPT_DIR", str(home / "transcripts"))
     synced = []
-    monkeypatch.setattr(config, "sync_directory", synced.append)
+    monkeypatch.setattr(directories, "sync_directory", synced.append)
 
     Settings()
 

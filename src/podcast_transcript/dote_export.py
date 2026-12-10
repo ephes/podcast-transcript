@@ -1,0 +1,168 @@
+"""Export a local DOTe transcript without starting the transcription pipeline."""
+
+import argparse
+import json
+import os
+import re
+import sys
+from html import escape
+from pathlib import Path
+from typing import NamedTuple
+
+from . import display_path
+from .safe_io import atomic_output, write_complete, write_text_atomic
+from .transcript_validation import _format_timecode, _iter_dote_file_cues
+
+
+class _ExportCue(NamedTuple):
+    start_ms: int
+    end_ms: int
+    speaker: str
+    text: str
+
+
+def _load_export_cues(
+    dote_path: Path, *, max_lines: int | None = None
+) -> tuple[_ExportCue, ...]:
+    cues = _iter_dote_file_cues(dote_path, max_lines=max_lines)
+    return tuple(
+        _ExportCue(
+            start_ms,
+            end_ms,
+            line.get("speakerDesignation", ""),
+            line["text"],
+        )
+        for line, start_ms, end_ms in cues
+    )
+
+
+def _load_standalone_export_cues(
+    dote_path: Path, output_path: Path
+) -> tuple[_ExportCue, ...]:
+    cues = _load_export_cues(dote_path)
+    try:
+        aliases_source = dote_path.samefile(output_path)
+    except FileNotFoundError:
+        aliases_source = False
+    if aliases_source:
+        raise ValueError("DOTe export requires a destination distinct from the source.")
+    return cues
+
+
+def convert_dote_to_podlove(dote_path: Path, podlove_path: Path) -> None:
+    _write_podlove(_load_standalone_export_cues(dote_path, podlove_path), podlove_path)
+
+
+def _write_podlove(cues: tuple[_ExportCue, ...], podlove_path: Path) -> None:
+    transcripts = []
+    for cue in cues:
+        transcript = {
+            "start": _format_timecode(cue.start_ms, separator="."),
+            "start_ms": cue.start_ms,
+            "end": _format_timecode(cue.end_ms, separator="."),
+            "end_ms": cue.end_ms,
+            "speaker": cue.speaker,
+            "voice": "",  # assuming no voice data is available
+            "text": cue.text,
+        }
+        transcripts.append(transcript)
+
+    write_text_atomic(podlove_path, json.dumps({"transcripts": transcripts}))
+
+
+def convert_to_webvtt(dote_path: Path, vtt_path: Path) -> None:
+    """Converts DOTe format to WebVTT format."""
+    _write_webvtt(_load_standalone_export_cues(dote_path, vtt_path), vtt_path)
+
+
+def _timed_cue_text(cue: _ExportCue) -> str | None:
+    """Cue text for timed text formats, or ``None`` when nothing is visible.
+
+    A blank line ends a cue in WebVTT and SRT, so blank lines inside the text
+    collapse and NUL characters are replaced.
+    """
+    text = cue.text.replace("\0", "\ufffd")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"\n(?:[ \t]*\n)+", "\n", text).strip("\n")
+    return text if text.strip() else None
+
+
+def _cue_span(cue: _ExportCue, *, separator: str) -> str:
+    # Keep quantized zero spans visible, even at the DOTe ceiling.
+    start_time = _format_timecode(cue.start_ms, separator=separator)
+    end_time = _format_timecode(max(cue.end_ms, cue.start_ms + 1), separator=separator)
+    return f"{start_time} --> {end_time}"
+
+
+def _write_webvtt(cues: tuple[_ExportCue, ...], vtt_path: Path) -> None:
+    with atomic_output(vtt_path) as temporary:
+        with temporary.open("x", encoding="utf-8") as target:
+            write_complete(target.write, "WEBVTT\n")
+            for cue in cues:
+                text = _timed_cue_text(cue)
+                if text is None:
+                    continue
+                span = _cue_span(cue, separator=".")
+                text = escape(text, quote=False)
+                write_complete(target.write, f"\n{span}\n{text}\n")
+
+
+def convert_to_srt(dote_path: Path, srt_path: Path) -> None:
+    """Converts DOTe format to SubRip (SRT) format."""
+    _write_srt(_load_standalone_export_cues(dote_path, srt_path), srt_path)
+
+
+def _write_srt(cues: tuple[_ExportCue, ...], srt_path: Path) -> None:
+    with atomic_output(srt_path) as temporary:
+        with temporary.open("x", encoding="utf-8") as target:
+            number = 0
+            for cue in cues:
+                text = _timed_cue_text(cue)
+                if text is None:
+                    continue
+                # Any line that looks blank ends an SRT cue in common parsers.
+                text = "\n".join(line for line in text.split("\n") if line.strip())
+                number += 1
+                separator = "\n" if number > 1 else ""
+                span = _cue_span(cue, separator=",")
+                write_complete(target.write, f"{separator}{number}\n{span}\n{text}\n")
+
+
+def convert_to_plaintext(dote_path: Path, plaintext_path: Path) -> None:
+    """Converts DOTe format to plain text."""
+    _write_plaintext(
+        _load_standalone_export_cues(dote_path, plaintext_path), plaintext_path
+    )
+
+
+def _write_plaintext(cues: tuple[_ExportCue, ...], plaintext_path: Path) -> None:
+    with atomic_output(plaintext_path) as temporary:
+        with temporary.open("x", encoding="utf-8", newline="") as target:
+            for index, cue in enumerate(cues):
+                if index and not cues[index - 1].text.endswith(("\r", "\n")):
+                    write_complete(target.write, os.linesep)
+                write_complete(target.write, cue.text)
+
+
+def export_cli() -> int:
+    converters = {
+        "podlove": convert_dote_to_podlove,
+        "vtt": convert_to_webvtt,
+        "srt": convert_to_srt,
+        "txt": convert_to_plaintext,
+    }
+    parser = argparse.ArgumentParser(description="Export a local DOTe JSON transcript.")
+    parser.add_argument("source", type=Path, help="Edited DOTe JSON file")
+    parser.add_argument("--format", required=True, choices=converters)
+    parser.add_argument("destination", type=Path, help="File to write")
+    args = parser.parse_args()
+    try:
+        converters[args.format](args.source, args.destination)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(
+            f"Cannot export {display_path(args.source)} to {display_path(args.destination)}: {display_path(exc)}",
+            file=sys.stderr,
+        )
+        return 1
+    print(display_path(args.destination))
+    return 0

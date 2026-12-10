@@ -25,8 +25,7 @@ from pathlib import Path
 from time import monotonic
 from typing import TypeVar
 
-from .config import private_mkdir, settings
-from .config import sync_directory as sync_directory
+from .directories import private_mkdir, sync_directory as sync_directory
 from .input_admission import file_generation
 from .input_admission import read_regular_bounded as read_regular_bounded
 
@@ -402,6 +401,8 @@ def run_checked(
 ) -> None:
     """Run an owned process group with a finite budget and bounded diagnostics."""
     if timeout is None:
+        from .config import settings
+
         timeout = settings.media_timeout_seconds
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("Command timeout must be positive finite seconds")
