@@ -71,9 +71,13 @@ TRANSCRIPT_OUTPUT_LABELS = {
     ".dote.json": "DOTe",
     ".podlove.json": "podlove",
     ".webvtt": "WebVTT",
+    ".srt": "SRT",
     ".txt": "plain text",
 }
 TRANSCRIPT_OUTPUT_SUFFIXES = tuple(TRANSCRIPT_OUTPUT_LABELS)
+# Exports added after transcript generations were first cached and backed up.
+# Older generations lack them; they stay admitted and get them derived from DOTe.
+LATER_TRANSCRIPT_OUTPUT_SUFFIXES = (".srt",)
 # Preserve cache paths generated under the original 213-byte filename limit.
 CACHE_FILENAME_MAX_BYTES = 213
 READABLE_PREFIX_MAX_BYTES = CACHE_FILENAME_MAX_BYTES - max(

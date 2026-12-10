@@ -492,6 +492,7 @@ def test_generation_and_restore_receipts_follow_output_inventory(episode, monkey
         "DOTe": store.output_path(".dote.json"),
         "podlove": store.output_path(".podlove.json"),
         "WebVTT": store.output_path(".webvtt"),
+        "SRT": store.output_path(".srt"),
         "plain text": store.output_path(".txt"),
     }
 
@@ -663,3 +664,80 @@ def test_restore_admits_native_whisper_before_publication(episode, seek):
     assert {
         path: path.read_bytes() for path in recovery.rglob("*") if path.is_file()
     } == backup
+
+
+SRT_OLD = (
+    "1\n00:00:00,000 --> 00:00:01,000\nold transcript\n"
+    "\n2\n00:00:01,001 --> 00:00:02,001\nold transcript\n"
+)
+
+
+def _srt_text(path):
+    return path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+
+
+def test_fake_backend_run_publishes_srt(episode):
+    store, previous = episode
+    srt = store.output_path(".srt")
+    assert previous[srt.relative_to(store.podcast_dir)]
+    assert _srt_text(srt) == SRT_OLD
+
+
+def test_cached_generation_without_srt_gains_it_without_transcription(episode):
+    store, previous = episode
+    srt = store.output_path(".srt")
+    srt.unlink()
+    backend = RecordingBackend("old", "unused")
+
+    paths = single_track.transcribe(store.url, backend)
+
+    assert backend.calls == []
+    assert paths["SRT"] == srt
+    assert _srt_text(srt) == SRT_OLD
+    assert all(
+        (store.podcast_dir / path).read_bytes() == data
+        for path, data in previous.items()
+    )
+
+
+def test_restore_of_backup_without_srt_publishes_generated_srt(episode):
+    store, previous = episode
+    srt = store.output_path(".srt")
+    # A generation published before SRT existed is still preserved as recovery.
+    srt.unlink()
+    single_track.transcribe(store.url, RecordingBackend("new", "new transcript"))
+    assert "new transcript" in _srt_text(srt)
+    recovery = store.podcast_dir / ".previous-transcripts"
+    assert not (recovery / srt.name).exists()
+    evidence = {
+        path: path.read_bytes() for path in recovery.rglob("*") if path.is_file()
+    }
+
+    restored = single_track.restore_last_success(store.url)
+
+    assert restored["SRT"] == srt
+    assert _srt_text(srt) == SRT_OLD
+    assert all(
+        (store.podcast_dir / path).read_bytes() == data
+        for path, data in previous.items()
+    )
+    assert json.loads(store.cache_metadata_path.read_text())["model"] == "old"
+    assert {
+        path: path.read_bytes() for path in recovery.rglob("*") if path.is_file()
+    } == evidence
+
+
+def test_restore_refuses_backup_that_lost_its_srt(episode):
+    store, _ = episode
+    single_track.transcribe(store.url, RecordingBackend("new", "new"))
+    recovery = store.podcast_dir / ".previous-transcripts"
+    (recovery / store.output_path(".srt").name).unlink()
+    before = {
+        p: p.read_bytes()
+        for p in [store.cache_metadata_path, *single_track._transcript_files(store)]
+    }
+
+    with pytest.raises(RuntimeError, match="Incomplete recovery generation"):
+        single_track.restore_last_success(store.url)
+
+    assert all(p.read_bytes() == value for p, value in before.items())

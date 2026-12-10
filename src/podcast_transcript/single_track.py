@@ -22,6 +22,7 @@ from .audio import (
     Audio,
     ModelBudget,
     GENERATED_TRANSCRIPT_RE,
+    LATER_TRANSCRIPT_OUTPUT_SUFFIXES,
     TRANSCRIPT_OUTPUT_LABELS,
     TRANSCRIPT_OUTPUT_SUFFIXES,
 )
@@ -467,23 +468,55 @@ def convert_to_webvtt(dote_path: Path, vtt_path: Path) -> None:
     _write_webvtt(_load_standalone_export_cues(dote_path, vtt_path), vtt_path)
 
 
+def _timed_cue_text(cue: _ExportCue) -> str | None:
+    """Cue text for timed text formats, or ``None`` when nothing is visible.
+
+    A blank line ends a cue in WebVTT and SRT, so blank lines inside the text
+    collapse and NUL characters are replaced.
+    """
+    text = cue.text.replace("\0", "\ufffd")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"\n(?:[ \t]*\n)+", "\n", text).strip("\n")
+    return text if text.strip() else None
+
+
+def _cue_span(cue: _ExportCue, *, separator: str) -> str:
+    # Keep quantized zero spans visible, even at the DOTe ceiling.
+    start_time = _format_timecode(cue.start_ms, separator=separator)
+    end_time = _format_timecode(max(cue.end_ms, cue.start_ms + 1), separator=separator)
+    return f"{start_time} --> {end_time}"
+
+
 def _write_webvtt(cues: tuple[_ExportCue, ...], vtt_path: Path) -> None:
     with atomic_output(vtt_path) as temporary:
         with temporary.open("x", encoding="utf-8") as target:
             write_complete(target.write, "WEBVTT\n")
             for cue in cues:
-                text = cue.text.replace("\0", "\ufffd")
-                text = text.replace("\r\n", "\n").replace("\r", "\n")
-                text = re.sub(r"\n(?:[ \t]*\n)+", "\n", text).strip("\n")
-                if not text.strip():
+                text = _timed_cue_text(cue)
+                if text is None:
                     continue
-                # Keep quantized zero spans visible, even at the DOTe ceiling.
-                start_time = _format_timecode(cue.start_ms, separator=".")
-                end_time = _format_timecode(
-                    max(cue.end_ms, cue.start_ms + 1), separator="."
-                )
+                span = _cue_span(cue, separator=".")
                 text = escape(text, quote=False)
-                write_complete(target.write, f"\n{start_time} --> {end_time}\n{text}\n")
+                write_complete(target.write, f"\n{span}\n{text}\n")
+
+
+def convert_to_srt(dote_path: Path, srt_path: Path) -> None:
+    """Converts DOTe format to SubRip (SRT) format."""
+    _write_srt(_load_standalone_export_cues(dote_path, srt_path), srt_path)
+
+
+def _write_srt(cues: tuple[_ExportCue, ...], srt_path: Path) -> None:
+    with atomic_output(srt_path) as temporary:
+        with temporary.open("x", encoding="utf-8") as target:
+            number = 0
+            for cue in cues:
+                text = _timed_cue_text(cue)
+                if text is None:
+                    continue
+                number += 1
+                separator = "\n" if number > 1 else ""
+                span = _cue_span(cue, separator=",")
+                write_complete(target.write, f"{separator}{number}\n{span}\n{text}\n")
 
 
 def convert_to_plaintext(dote_path: Path, plaintext_path: Path) -> None:
@@ -508,6 +541,7 @@ def _derived_exports(
     return (
         (audio.output_path(".podlove.json"), _write_podlove),
         (audio.output_path(".webvtt"), _write_webvtt),
+        (audio.output_path(".srt"), _write_srt),
         (audio.output_path(".txt"), _write_plaintext),
     )
 
@@ -763,11 +797,14 @@ def restore_last_success(url: str) -> dict[str, Path]:
                     else:
                         load_whisper_transcript(path)
             # Legacy backups can contain readable derivatives from a different
-            # generation. Publish all formats from the same admitted DOTe cues.
+            # generation, or lack later formats such as SRT. Publish all formats
+            # from the same admitted DOTe cues.
             for path, write in _derived_exports(snapshot):
                 budget.check()
                 write(cues, path)
             budget.check()
+            # Admit the exports written above, including ones the backup lacked.
+            snapshot_files = _transcript_files(snapshot, budget=budget)
             if manifest["audio"] != _audio_generation(audio):
                 raise RuntimeError("Changed prepared audio during recovery.")
             # Keep recovery untouched, even if a later copy/fsync fails.
@@ -914,7 +951,9 @@ def _transcribe_locked(audio: Audio, backend: TranscriptionBackend) -> dict[str,
         isinstance(cached, dict)
         and cached != metadata
         and all(
-            audio.output_path(suffix).is_file() for suffix in TRANSCRIPT_OUTPUT_SUFFIXES
+            audio.output_path(suffix).is_file()
+            for suffix in TRANSCRIPT_OUTPUT_SUFFIXES
+            if suffix not in LATER_TRANSCRIPT_OUTPUT_SUFFIXES
         )
     ):
         try:
@@ -983,9 +1022,16 @@ def _transcript_files(
     except FileNotFoundError:
         pass
     budget.check()
-    return [
-        audio.output_path(suffix) for suffix in TRANSCRIPT_OUTPUT_SUFFIXES
-    ] + sorted(chunks)
+    outputs = []
+    for suffix in TRANSCRIPT_OUTPUT_SUFFIXES:
+        path = audio.output_path(suffix)
+        # Generations cached or backed up before a later export existed stay
+        # admitted without it. Once present, it is part of the inventory, so
+        # it cannot silently disappear from a backup either.
+        if suffix in LATER_TRANSCRIPT_OUTPUT_SUFFIXES and not os.path.lexists(path):
+            continue
+        outputs.append(path)
+    return outputs + sorted(chunks)
 
 
 def _chunk_directory_generation(audio: Audio) -> tuple[int, ...] | None:

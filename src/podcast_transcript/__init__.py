@@ -185,6 +185,10 @@ def transcribe_cli():
         "--model", help="Backend model (overrides TRANSCRIPT_MODEL_NAME)."
     )
     parser.add_argument(
+        "--prompt",
+        help="Transcription prompt, e.g. names and vocabulary (overrides TRANSCRIPT_PROMPT).",
+    )
+    parser.add_argument(
         "mp3_url",
         metavar="source",
         type=str,
@@ -250,6 +254,8 @@ def transcribe_cli():
             run_settings.transcript_language = args.language
         if args.model is not None:
             run_settings.transcript_model_name = args.model
+        if args.prompt is not None:
+            run_settings.transcript_prompt = args.prompt
         if args.backend == "mlx":
             if importlib.util.find_spec("mlx_whisper") is None:
                 console.print(
