@@ -1,6 +1,7 @@
 """Exercise the installed entry point without starting media or inference."""
 
 from importlib.metadata import version
+import json
 import os
 import shutil
 import subprocess
@@ -118,3 +119,64 @@ def test_invalid_configured_backend_precedes_media_checks(tmp_path):
         == "TRANSCRIPT_BACKEND must be one of groq, mlx, voxhelm, whisper-cpp."
     )
     assert not result.stdout
+
+
+@pytest.mark.parametrize("restore", [False, True])
+@pytest.mark.parametrize("fail", [False, True])
+def test_json_output_contract(tmp_path, restore, fail):
+    script = """
+        import subprocess
+        import sys
+        from pathlib import Path
+        import podcast_transcript as cli
+        from podcast_transcript import config
+
+        def run(source, *args):
+            print("backend progress")
+            subprocess.run([sys.executable, "-c", "print('child progress')"], check=True)
+            if source == "fail":
+                raise ValueError("synthetic failure")
+            outputs = {"DOTe": Path("Grüße 1.json"), "WebVTT": Path("Folge 1.vtt")}
+            for path in outputs.values():
+                path.touch()
+            return outputs
+
+        config.check_ffmpeg = lambda: None
+        cli.groq_from_settings = lambda settings: object()
+        if "--restore-last-success" in sys.argv:
+            cli.restore_last_success = run
+        else:
+            cli.transcribe = run
+        cli.transcribe_cli()
+    """
+    args = ["--restore-last-success"] if restore else ["--backend", "groq"]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent(script),
+            "--json",
+            *args,
+            "fail" if fail else "episode.wav",
+        ],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "TRANSCRIPT_HOME": str(tmp_path / "home"),
+            "TRANSCRIPT_DIR": str(tmp_path / "cache"),
+        },
+        text=True,
+        capture_output=True,
+        timeout=15,
+    )
+    assert "backend progress" in result.stderr
+    assert "child progress" in result.stderr
+    if fail:
+        assert result.returncode == 1
+        assert result.stdout == ""
+        assert "synthetic failure" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        paths = json.loads(result.stdout)
+        assert paths == {"DOTe": "Grüße 1.json", "WebVTT": "Folge 1.vtt"}
+        assert all((tmp_path / path).is_file() for path in paths.values())

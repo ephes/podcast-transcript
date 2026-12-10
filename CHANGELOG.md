@@ -7,6 +7,8 @@ Unreleased
 
 ### Features
 
+- Add `transcribe --json` to print the format-to-path mapping for a successful transcription or last-success restore. Progress and diagnostics go to stderr.
+
 - Export a corrected DOTe transcript offline with `dote-export SOURCE --format {podlove,vtt,srt,txt} DESTINATION`.
   It exits 1 when the export fails (a failure before publication, such as an invalid transcript,
   keeps existing files) and 3 when the destination was replaced but its directory could not be

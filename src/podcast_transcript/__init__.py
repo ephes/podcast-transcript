@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager, nullcontext, redirect_stdout
+import json
+import os
 import importlib.util
 from rich.console import Console
 from rich.text import Text
@@ -186,9 +189,25 @@ def effective_settings(settings: Settings, args: argparse.Namespace) -> Settings
     return result
 
 
-def transcribe_cli():
-    console = Console()
+@contextmanager
+def _diagnostics_to_stderr():
+    """Route Python output and inherited child-process stdout to stderr."""
+    stdout = sys.stdout
+    stdout.flush()
+    with os.fdopen(os.dup(1), "wb") as saved_stdout:
+        os.dup2(2, 1)
+        try:
+            with redirect_stdout(sys.stderr):
+                try:
+                    yield
+                finally:
+                    # A backend may still hold the original Python stream.
+                    stdout.flush()
+        finally:
+            os.dup2(saved_stdout.fileno(), 1)
 
+
+def transcribe_cli():
     # Initialize the argument parser
     parser = argparse.ArgumentParser(
         description="Transcribe audio from a local file path or an HTTP(S) URL."
@@ -231,6 +250,11 @@ def transcribe_cli():
         action="store_true",
         help="Restore the previous complete transcripts locally without transcription.",
     )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Write one JSON object mapping formats to output paths on success.",
+    )
     backend_choices = ("groq", "mlx", "voxhelm", "whisper-cpp")
     parser.add_argument(
         "--backend",
@@ -254,20 +278,14 @@ def transcribe_cli():
             "uses the GPU instead of the CPU, this argument is also ignored."
         ),
     )
-    try:
-        args = parser.parse_args()
-        mp3_url = args.mp3_url
-    except argparse.ArgumentError as e:
-        console.print(f"[red]Argument parsing error: {e}[/red]")
-        exit(1)
-    except Exception as e:
-        console.print(f"[red]Unexpected error during argument parsing: {e}[/red]")
-        exit(1)
-
+    args = parser.parse_args()
+    mp3_url = args.mp3_url
     if args.show_config and mp3_url is not None:
         parser.error("--show-config takes no source")
     if not args.show_config and mp3_url is None:
         parser.error("a source is required")
+    if args.json and (args.show_cache or args.show_config):
+        parser.error("--json applies only to transcription and --restore-last-success")
     if args.show_cache or args.show_config:
         from .inspection import show_cache, show_config
 
@@ -277,84 +295,38 @@ def transcribe_cli():
             sys.exit("Inspection failed. Check the configuration and cache paths.")
         sys.exit(status)
 
-    from .progress import print_progress, quiet_progress
-    from .audio import safe_diagnostic, safe_display_source
-    from .single_track import _EPISODE_LOCK_RELEASE_WARNING
-    from .config import check_ffmpeg
-    from . import restore_last_success, settings, transcribe
-
-    # Start transcription process
+    console = Console(stderr=args.json)
     try:
-        if args.restore_last_success:
-            transcript_paths = restore_last_success(mp3_url)
-            for name, path in transcript_paths.items():
+        with _diagnostics_to_stderr() if args.json else nullcontext():
+            paths = _run(args, backend_choices, console)
+
+        if args.json:
+            sys.stdout.write(
+                json.dumps({name: str(path) for name, path in paths.items()}) + "\n"
+            )
+            sys.stdout.flush()
+        elif args.restore_last_success:
+            for name, path in paths.items():
                 print_output_path(console, f"Restored {name}:", path)
             console.print("Last-success restore complete!", style="green")
-            exit(0)
-        backend_name = args.backend or settings.transcript_backend
-        if backend_name not in backend_choices:
-            print(
-                f"TRANSCRIPT_BACKEND must be one of {', '.join(backend_choices)}.",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-        if not args.quiet:
-            print_progress(
-                f"Starting transcription for: {safe_display_source(mp3_url)}",
-                style="blue",
-            )
-        check_ffmpeg()
-        run_settings = effective_settings(settings, args)
-        if args.processors is not None and backend_name != "whisper-cpp":
-            print(
-                "--processors only applies to whisper-cpp and will be ignored.",
-                file=sys.stderr,
-            )
-        if backend_name == "mlx":
-            if importlib.util.find_spec("mlx_whisper") is None:
-                console.print(
-                    "MLX backend dependencies are not installed.", style="red"
-                )
-                console.print(
-                    'Install them with: pip install "podcast-transcript[mlx]" '
-                    'or uv pip install "podcast-transcript[mlx]".',
-                    markup=False,
-                )
-                console.print(
-                    'In a checkout of this repo: uv pip install -e ".[mlx]" '
-                    "or uv sync (or uv sync --extra mlx).",
-                    markup=False,
-                )
-                console.print(
-                    'Or run without installing: uvx --from "podcast-transcript[mlx]" transcribe --backend mlx <audio_source>.',
-                    markup=False,
-                )
-                console.print("Note: MLX runs on macOS on Apple Silicon.", style="dim")
-                exit(1)
-            backend = mlx_from_settings(run_settings)
-        elif backend_name == "voxhelm":
-            backend = voxhelm_from_settings(run_settings)
-        elif backend_name == "groq":
-            backend = groq_from_settings(run_settings)
         else:
-            backend = whisper_cpp_from_settings_and_args(run_settings, args)
-        token = quiet_progress.set(args.quiet)
-        try:
-            transcript_paths = transcribe(mp3_url, backend)
-        finally:
-            quiet_progress.reset(token)
-        for name, path in transcript_paths.items():
-            print_output_path(
-                console, f"Transcript in {name} format saved to:", path, "green"
-            )
-        console.print("[green]Transcription complete![/green]")
-        exit(0)
+            for name, path in paths.items():
+                print_output_path(
+                    console, f"Transcript in {name} format saved to:", path, "green"
+                )
+            console.print("[green]Transcription complete![/green]")
+        sys.exit(0)
     except KeyboardInterrupt as exc:
+        from .single_track import _EPISODE_LOCK_RELEASE_WARNING
+
         print("Aborted.", file=sys.stderr)
         if _EPISODE_LOCK_RELEASE_WARNING in getattr(exc, "__notes__", ()):
             print(_EPISODE_LOCK_RELEASE_WARNING, file=sys.stderr)
         sys.exit(130)
     except Exception as e:
+        from .audio import safe_diagnostic
+        from .single_track import _EPISODE_LOCK_RELEASE_WARNING
+
         console.print(
             f"Error during transcription: {safe_diagnostic(str(e))}",
             style="red",
@@ -365,6 +337,68 @@ def transcribe_cli():
         if _EPISODE_LOCK_RELEASE_WARNING in getattr(e, "__notes__", ()):
             console.print(_EPISODE_LOCK_RELEASE_WARNING, style="yellow", markup=False)
         exit(1)
+
+
+def _run(args: argparse.Namespace, backend_choices: tuple[str, ...], console: Console):
+    mp3_url = args.mp3_url
+    from .progress import print_progress, quiet_progress
+    from .audio import safe_display_source
+    from .config import check_ffmpeg
+    from . import restore_last_success, settings, transcribe
+
+    if args.restore_last_success:
+        return restore_last_success(mp3_url)
+    backend_name = args.backend or settings.transcript_backend
+    if backend_name not in backend_choices:
+        print(
+            f"TRANSCRIPT_BACKEND must be one of {', '.join(backend_choices)}.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    if not args.quiet:
+        print_progress(
+            f"Starting transcription for: {safe_display_source(mp3_url)}",
+            style="blue",
+        )
+    check_ffmpeg()
+    run_settings = effective_settings(settings, args)
+    if args.processors is not None and backend_name != "whisper-cpp":
+        print(
+            "--processors only applies to whisper-cpp and will be ignored.",
+            file=sys.stderr,
+        )
+    backend: backends.TranscriptionBackend
+    if backend_name == "mlx":
+        if importlib.util.find_spec("mlx_whisper") is None:
+            console.print("MLX backend dependencies are not installed.", style="red")
+            console.print(
+                'Install them with: pip install "podcast-transcript[mlx]" '
+                'or uv pip install "podcast-transcript[mlx]".',
+                markup=False,
+            )
+            console.print(
+                'In a checkout of this repo: uv pip install -e ".[mlx]" '
+                "or uv sync (or uv sync --extra mlx).",
+                markup=False,
+            )
+            console.print(
+                'Or run without installing: uvx --from "podcast-transcript[mlx]" transcribe --backend mlx <audio_source>.',
+                markup=False,
+            )
+            console.print("Note: MLX runs on macOS on Apple Silicon.", style="dim")
+            exit(1)
+        backend = mlx_from_settings(run_settings)
+    elif backend_name == "voxhelm":
+        backend = voxhelm_from_settings(run_settings)
+    elif backend_name == "groq":
+        backend = groq_from_settings(run_settings)
+    else:
+        backend = whisper_cpp_from_settings_and_args(run_settings, args)
+    token = quiet_progress.set(args.quiet)
+    try:
+        return transcribe(mp3_url, backend)
+    finally:
+        quiet_progress.reset(token)
 
 
 if __name__ == "__main__":
