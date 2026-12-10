@@ -709,3 +709,18 @@ def test_show_config_identifies_invalid_setting(tmp_path, monkeypatch, dotenv, m
     assert message in result.stderr
     for secret in ("first-token", "second-token"):
         assert secret not in result.stdout + result.stderr
+
+
+def test_show_config_redacts_overridden_and_encoded_keys(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text(
+        "GROQ_API_KEY=overridden-secret\nTRANSCRIPT_PROMPT=about overridden-secret\n"
+    )
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path))
+    monkeypatch.setenv("GROQ_API_KEY", "current-secret")
+    monkeypatch.setenv("VOXHELM_API_BASE", "https://example.test/%63urrent-secret/v1")
+    result = inspect_cli("--show-config")
+    output = result.stdout + result.stderr
+    assert "TRANSCRIPT_PROMPT = about [redacted] (.env)" in result.stdout.splitlines()
+    assert "VOXHELM_API_BASE = [redacted] (environment)" in result.stdout.splitlines()
+    for secret in ("overridden-secret", "urrent-secret"):
+        assert secret not in output

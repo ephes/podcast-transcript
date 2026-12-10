@@ -258,7 +258,7 @@ transcribe --version
 
 Use `transcribe --show-config` to see the effective settings and their sources. You can try
 overrides such as `transcribe --show-config --backend mlx --language de` before transcribing.
-API keys appear as set or not set. The tool preflight checks ffmpeg, ffprobe and the selected
+API keys appear as set or not set, and other values that contain a key are redacted. The tool preflight checks ffmpeg, ffprobe and the selected
 local backend's requirements. Invalid timeout or byte limits are reported by setting name.
 Exit 1 indicates an inspection or tool-check failure.
 
@@ -665,8 +665,8 @@ markup, emoji, styling or line wrapping, so names such as `[bold]Mix[/bold]` or 
 copied from stdout unchanged. A path that Python's `str.isprintable()` rejects (tabs, line breaks and other
 control characters, undecodable bytes, but also spaces other than the ASCII space, such as a
 non-breaking space) is printed as a quoted Python string literal with escapes (for example
-`'/out/tab\there/episode.txt'`) instead; decode the literal to get the path. The output inventory and both receipts share one suffix-to-label
-mapping in `audio.py`. During a transcription run, missing Podlove, WebVTT, SRT and plaintext
+`'/out/tab\there/episode.txt'`) instead; decode the literal to get the path. The output inventory, both receipts and `transcribe --show-cache` share one
+suffix-to-label mapping in `episode_paths.py`. During a transcription run, missing Podlove, WebVTT, SRT and plaintext
 exports are generated from one validated snapshot of the combined DOTe. An edit after
 that snapshot does not affect these exports. Existing exports are reused when the chunk receipts
 match. Repairing missing exports checks the combined DOTe against the 250,000-line episode

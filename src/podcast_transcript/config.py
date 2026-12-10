@@ -104,6 +104,11 @@ class Settings:
     def sources(self) -> dict[str, str]:
         return {}
 
+    @cached_property
+    def secret_values(self) -> set[str]:
+        """Every API key value read, including ones a later source overrode."""
+        return set()
+
     def __init__(self, *, create_dirs: bool = True):
         self.console = Console()
         self.transcript_home, self.transcript_dir = storage_roots()
@@ -148,6 +153,8 @@ class Settings:
         for key, value in admitted.items():
             setattr(self, key.lower(), value)
             self.sources[key] = ".env"
+            if key.endswith("_API_KEY") and value:
+                self.secret_values.add(value)
 
     def read_env_vars(self):
         """Apply supported environment variables after dotenv settings."""
@@ -155,6 +162,8 @@ class Settings:
             if (value := os.getenv(key)) is not None:
                 setattr(self, key.lower(), value)
                 self.sources[key] = "environment"
+                if key.endswith("_API_KEY") and value:
+                    self.secret_values.add(value)
 
     @property
     def http_read_timeout_seconds(self) -> float:

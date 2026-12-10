@@ -4,6 +4,8 @@ import argparse
 import importlib.util
 import shutil
 import sys
+from urllib.parse import unquote
+
 import httpx
 
 from . import check_whisper_tools, display_path, effective_settings
@@ -70,13 +72,18 @@ def show_config(args: argparse.Namespace) -> int:
     if model is None or (backend == "voxhelm" and not model):
         model = DEFAULT_MODELS[backend]
         settings.sources["TRANSCRIPT_MODEL_NAME"] = "default"
-    keys = [settings.groq_api_key, settings.voxhelm_api_key]
+    # Include keys a later source overrode: an earlier value is still secret.
+    keys = settings.secret_values | {
+        key for key in (settings.groq_api_key, settings.voxhelm_api_key) if key
+    }
 
     def show(value: object) -> str:
         shown = str(value)
         for key in keys:
-            if key:
-                shown = shown.replace(key, "[redacted]")
+            shown = shown.replace(key, "[redacted]")
+        if any(key in unquote(shown) for key in keys):
+            # A percent-encoded key cannot be replaced in place.
+            return "[redacted]"
         return display_path(shown)
 
     for name in sorted(CONFIGURATION_KEYS | {"TRANSCRIPT_HOME", "TRANSCRIPT_DIR"}):
