@@ -7,6 +7,7 @@ import re
 import sys
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing
+from functools import partial
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -121,12 +122,16 @@ def _cue_span(cue: _ExportCue, *, separator: str) -> str:
 
 
 def _write_webvtt(cues: Iterable[_ExportCue], vtt_path: Path) -> None:
-    with atomic_output(vtt_path) as temporary:
-        with temporary.open("x", encoding="utf-8") as target:
-            _render_webvtt(cues, target)
+    _write_subtitles(_render_webvtt, cues, vtt_path)
 
 
-def _render_webvtt(cues: Iterable[_ExportCue], target: TextIO) -> None:
+def _subtitle_speaker(cue: _ExportCue) -> str:
+    return " ".join(cue.speaker.replace("\0", "\ufffd").split())
+
+
+def _render_webvtt(
+    cues: Iterable[_ExportCue], target: TextIO, *, speaker_labels: bool = False
+) -> None:
     write_complete(target.write, "WEBVTT\n")
     for cue in cues:
         text = _timed_cue_text(cue)
@@ -134,6 +139,8 @@ def _render_webvtt(cues: Iterable[_ExportCue], target: TextIO) -> None:
             continue
         span = _cue_span(cue, separator=".")
         text = escape(text, quote=False)
+        if speaker_labels and (speaker := _subtitle_speaker(cue)):
+            text = f"<v {escape(speaker, quote=False)}>{text}</v>"
         write_complete(target.write, f"\n{span}\n{text}\n")
 
 
@@ -143,12 +150,26 @@ def convert_to_srt(dote_path: Path, srt_path: Path) -> None:
 
 
 def _write_srt(cues: Iterable[_ExportCue], srt_path: Path) -> None:
-    with atomic_output(srt_path) as temporary:
+    _write_subtitles(_render_srt, cues, srt_path)
+
+
+def _write_subtitles(
+    render: Callable[[Iterable[_ExportCue], TextIO], None],
+    cues: Iterable[_ExportCue],
+    destination: Path,
+) -> None:
+    with atomic_output(destination) as temporary:
         with temporary.open("x", encoding="utf-8") as target:
-            _render_srt(cues, target)
+            render(cues, target)
 
 
-def _render_srt(cues: Iterable[_ExportCue], target: TextIO) -> None:
+# Some SRT players interpret HTML tags and brace-delimited formatting codes.
+_SRT_LABEL_PUNCTUATION = str.maketrans("<>{}", "＜＞｛｝")
+
+
+def _render_srt(
+    cues: Iterable[_ExportCue], target: TextIO, *, speaker_labels: bool = False
+) -> None:
     number = 0
     for cue in cues:
         text = _timed_cue_text(cue)
@@ -156,6 +177,8 @@ def _render_srt(cues: Iterable[_ExportCue], target: TextIO) -> None:
             continue
         # Any line that looks blank ends an SRT cue in common parsers.
         text = "\n".join(line for line in text.split("\n") if line.strip())
+        if speaker_labels and (speaker := _subtitle_speaker(cue)):
+            text = f"{speaker.translate(_SRT_LABEL_PUNCTUATION)}: {text}"
         number += 1
         separator = "\n" if number > 1 else ""
         span = _cue_span(cue, separator=",")
@@ -247,7 +270,14 @@ def export_cli() -> int:
         action="store_true",
         help="Compare an existing SRT/VTT file byte for byte with this renderer's output.",
     )
+    parser.add_argument(
+        "--speaker-labels",
+        action="store_true",
+        help="Include DOTe speaker designations in VTT voice tags or SRT text prefixes.",
+    )
     args = parser.parse_args()
+    if args.speaker_labels and args.format not in {"vtt", "srt"}:
+        parser.error("--speaker-labels requires --format vtt or srt")
     if args.check and args.format not in {"vtt", "srt"}:
         parser.error("--check requires --format vtt or srt")
     if args.clip_ms is not None:
@@ -257,7 +287,7 @@ def export_cli() -> int:
         if not 0 <= start < end:
             parser.error("--clip-ms requires 0 <= START < END")
     try:
-        if args.clip_ms is None and not args.check:
+        if args.format not in {"vtt", "srt"}:
             converters[args.format](args.source, args.destination)
         else:
             # A check never writes, so it needs no guard against replacing the source.
@@ -268,11 +298,13 @@ def export_cli() -> int:
             )
             if args.clip_ms is not None:
                 cues = _clip_subtitles(cues, start, end)
+            render = partial(
+                _render_webvtt if args.format == "vtt" else _render_srt,
+                speaker_labels=args.speaker_labels,
+            )
             if args.check:
-                render = _render_webvtt if args.format == "vtt" else _render_srt
                 return _check_subtitles(render, cues, args.destination)
-            writer = _write_webvtt if args.format == "vtt" else _write_srt
-            writer(cues, args.destination)
+            _write_subtitles(render, cues, args.destination)
     except PublicationUncertainError as exc:
         # The export already replaced the destination; only its durability is unknown.
         print(

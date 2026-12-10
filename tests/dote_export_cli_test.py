@@ -323,3 +323,58 @@ def test_check_with_write_and_search_only_tempdir(
         assert "Up to date" in capsys.readouterr().out
     finally:
         scratch.chmod(0o700)
+
+
+@pytest.mark.parametrize("fmt", ["vtt", "srt"])
+@pytest.mark.parametrize("clipped", [False, True])
+def test_subtitle_speaker_labels(tmp_path, source, export, fmt, clipped):
+    rows = [
+        ({"speakerDesignation": "A"}, "Hello & hi"),
+        ({"speakerDesignation": " B\r\n\n <i>&{}\0 "}, "Second"),
+        ({}, "Third"),
+        ({"speakerDesignation": " \t"}, "Fourth"),
+        ({"speakerDesignation": "Skipped"}, " "),
+    ]
+    source.write_text(
+        json.dumps(
+            {
+                "lines": [
+                    {
+                        "startTime": f"00:00:0{i},000",
+                        "endTime": f"00:00:0{i + 1},000",
+                        **label,
+                        "text": text,
+                    }
+                    for i, (label, text) in enumerate(rows)
+                ]
+            }
+        )
+    )
+    target = tmp_path / "subtitles"
+    args = [source, "--format", fmt, target]
+    if clipped:
+        args.extend(["--clip-ms", "500", "3500"])
+    result = export(*args, "--speaker-labels")
+    assert result.returncode == 0, result.stderr
+    blocks = target.read_text().rstrip("\n").split("\n\n")
+    if fmt == "vtt":
+        assert blocks.pop(0) == "WEBVTT"
+        expected = ["<v A>Hello &amp; hi</v>", "<v B &lt;i&gt;&amp;{}�>Second</v>"]
+    else:
+        expected = ["A: Hello & hi", "B ＜i＞&｛｝�: Second"]
+    assert [block.splitlines()[-1] for block in blocks] == [
+        *expected,
+        "Third",
+        "Fourth",
+    ]
+    assert export(*args, "--speaker-labels", "--check").returncode == 0
+    assert export(*args, "--check").returncode == 4
+
+
+@pytest.mark.parametrize("fmt", ["podlove", "txt", "notes"])
+def test_speaker_labels_require_subtitles(tmp_path, source, export, fmt):
+    target = tmp_path / "out"
+    result = export(source, "--format", fmt, target, "--speaker-labels")
+    assert result.returncode == 2
+    assert "--speaker-labels requires" in result.stderr
+    assert not target.exists()
