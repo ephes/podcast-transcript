@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -257,6 +258,47 @@ def _check_subtitles(
         return 0
     print(f"Differs: {display_path(destination)}")
     return 4
+
+
+def reading_speed_cli() -> int:
+    parser = argparse.ArgumentParser(
+        description="Check subtitle reading speed in a DOTe transcript."
+    )
+    parser.add_argument("source", type=Path, help="Edited DOTe JSON file")
+    parser.add_argument(
+        "--max-cps",
+        type=float,
+        required=True,
+        help="Maximum non-whitespace characters per second",
+    )
+    args = parser.parse_args()
+    if not math.isfinite(args.max_cps) or args.max_cps <= 0:
+        parser.error("--max-cps must be positive and finite")
+    try:
+        cues = _load_export_cues(args.source)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(
+            f"Cannot check {display_path(args.source)}: {display_path(exc)}",
+            file=sys.stderr,
+        )
+        return 1
+
+    violations = 0
+    for cue in cues:
+        text = _timed_cue_text(cue)
+        if text is None:
+            continue
+        characters = sum(not char.isspace() for char in text)
+        duration_ms = cue.subtitle_end_ms - cue.start_ms
+        speed = characters * 1000 / duration_ms
+        if speed > args.max_cps:
+            start = _format_timecode(cue.start_ms, separator=".")
+            print(
+                f"{start}  {speed} characters/s ({characters} characters in {duration_ms} ms)"
+            )
+            violations += 1
+    print(f"Cues above limit: {violations}")
+    return 4 if violations else 0
 
 
 def export_cli() -> int:

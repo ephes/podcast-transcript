@@ -44,6 +44,7 @@ include = [
 packages = ["src/podcast_transcript"]
 
 [project.scripts]
+dote-reading-speed = "podcast_transcript.dote_export:reading_speed_cli"
 dote-export = "podcast_transcript.dote_export:export_cli"
 transcribe = "podcast_transcript:transcribe_cli"
 
