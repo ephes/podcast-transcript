@@ -7,6 +7,10 @@ Unreleased
 
 ### Fixes
 
+- Handle CLI help, version and argument errors before loading settings or creating directories.
+  Check whisper-cli and the selected local model before downloading or preparing audio.
+  Use `--language` and `--model` to override backend settings for one transcription.
+
 - Print transcript output paths literally after a successful transcription or `--restore-last-success`: Rich markup such as `[bold]` or emoji codes in directory names are no longer interpreted, and long paths are no longer split across lines. Paths that Python's `str.isprintable()` rejects (control characters such as tabs or line breaks, undecodable bytes, spaces other than the ASCII space) are printed as a quoted Python string literal with escapes. The labels are unchanged.
 
 - Only require `GROQ_API_KEY` when `--backend groq` is selected: `--help` and the other backends no longer print a missing-key warning, and a Groq run without a key stops with an error before any download or request ([#12](https://github.com/ephes/podcast-transcript/issues/12)).

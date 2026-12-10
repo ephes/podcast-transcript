@@ -243,8 +243,16 @@ MP3, AAC, WAV and FLAC input are supported. The default backend is local `whispe
 ```shell
 transcribe <audio_source>
 transcribe "/path/to/local audio.wav"
+transcribe --language de --model ggml-large-v3.bin episode.mp3
 transcribe --help
+transcribe --version
 ```
+
+`--help` and `--version` work without media tools and leave the transcript directories untouched.
+For transcription, `--language` and `--model` override the corresponding environment and
+`.env` settings for this invocation. The selected model and language identify the transcript cache.
+Before accessing the source, the default backend checks for `whisper-cli` on PATH and a regular
+model file at `TRANSCRIPT_HOME/whisper-cpp-models/<model>`. Local restore needs no media tools.
 
 `--processors` accepts a positive integer (1 or greater, default 4), with no upper cap.
 Invalid values fail at argument parsing before backend construction or audio preparation.
