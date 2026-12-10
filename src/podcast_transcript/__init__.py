@@ -199,9 +199,10 @@ def transcribe_cli():
         action="store_true",
         help="Restore the previous complete transcripts locally without transcription.",
     )
+    backend_choices = ("groq", "mlx", "voxhelm", "whisper-cpp")
     parser.add_argument(
         "--backend",
-        choices=["groq", "mlx", "voxhelm", "whisper-cpp"],
+        choices=backend_choices,
         help=(
             "Overrides TRANSCRIPT_BACKEND. Choose 'groq' for Groq-based transcription, "
             "'mlx' for MLX-based local transcription, 'voxhelm' for a remote "
@@ -241,6 +242,13 @@ def transcribe_cli():
                 print_output_path(console, f"Restored {name}:", path)
             console.print("Last-success restore complete!", style="green")
             exit(0)
+        backend_name = args.backend or settings.transcript_backend
+        if backend_name not in backend_choices:
+            print(
+                f"TRANSCRIPT_BACKEND must be one of {', '.join(backend_choices)}.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         console.print(
             f"Starting transcription for: {safe_display_source(mp3_url)}",
             style="blue",
@@ -254,7 +262,6 @@ def transcribe_cli():
             run_settings.transcript_model_name = args.model
         if args.prompt is not None:
             run_settings.transcript_prompt = args.prompt
-        backend_name = args.backend or run_settings.transcript_backend
         if args.processors is not None and backend_name != "whisper-cpp":
             print(
                 "--processors only applies to whisper-cpp and will be ignored.",
@@ -286,14 +293,8 @@ def transcribe_cli():
             backend = voxhelm_from_settings(run_settings)
         elif backend_name == "groq":
             backend = groq_from_settings(run_settings)
-        elif backend_name == "whisper-cpp":
-            backend = whisper_cpp_from_settings_and_args(run_settings, args)
         else:
-            console.print(
-                "TRANSCRIPT_BACKEND must be groq, mlx, voxhelm or whisper-cpp.",
-                style="red",
-            )
-            exit(1)
+            backend = whisper_cpp_from_settings_and_args(run_settings, args)
         transcript_paths = transcribe(mp3_url, backend)
         for name, path in transcript_paths.items():
             print_output_path(

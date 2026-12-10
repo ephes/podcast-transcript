@@ -89,3 +89,32 @@ def test_sigint_during_transcription(tmp_path, release_failed):
         "Could not release the episode cache lock." in result.stderr
     ) == release_failed
     assert "Traceback" not in result.stdout + result.stderr
+
+
+def test_invalid_configured_backend_precedes_media_checks(tmp_path):
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from podcast_transcript import transcribe_cli; transcribe_cli()",
+            "--processors",
+            "2",
+            "episode.wav",
+        ],
+        env={
+            **os.environ,
+            "PATH": str(tmp_path),
+            "TRANSCRIPT_HOME": str(tmp_path),
+            "TRANSCRIPT_DIR": str(tmp_path / "out"),
+            "TRANSCRIPT_BACKEND": "unsupported",
+        },
+        text=True,
+        capture_output=True,
+        timeout=15,
+    )
+    assert result.returncode == 1
+    assert (
+        result.stderr.strip()
+        == "TRANSCRIPT_BACKEND must be one of groq, mlx, voxhelm, whisper-cpp."
+    )
+    assert not result.stdout
