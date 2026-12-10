@@ -44,6 +44,7 @@ include = [
 packages = ["src/podcast_transcript"]
 
 [project.scripts]
+dote-export = "podcast_transcript.dote_export:export_cli"
 transcribe = "podcast_transcript:transcribe_cli"
 
 [tool.coverage.run]

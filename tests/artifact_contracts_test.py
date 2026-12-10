@@ -6,7 +6,12 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from podcast_transcript import backends, single_track as track, transcript_validation
+from podcast_transcript import (
+    backends,
+    dote_export,
+    single_track as track,
+    transcript_validation,
+)
 
 
 INVALID_ENVELOPES = [
@@ -276,7 +281,7 @@ def test_podlove_reuses_validated_cue_times(tmp_path, monkeypatch, mocker):
 
     lines[-1]["endTime"] = "invalid"
     source.write_text(json.dumps({"lines": lines}))
-    write = mocker.spy(track, "write_text_atomic")
+    write = mocker.spy(dote_export, "write_text_atomic")
     with pytest.raises(ValueError, match=r"chunk\.dote\.json.*Invalid DOTe"):
         track.convert_dote_to_podlove(source, out)
     write.assert_not_called()
@@ -292,7 +297,7 @@ def test_dote_refuses_out_of_range_cue_before_podlove_export(tmp_path, end, mock
     source = dote(tmp_path / "chunk.dote.json", "00:00:00,000", end)
     out = tmp_path / "out.podlove.json"
     out.write_bytes(b"previous")
-    write = mocker.spy(track, "write_text_atomic")
+    write = mocker.spy(dote_export, "write_text_atomic")
     error = r"^chunk\.dote\.json: Invalid DOTe line 1: .*9007199254740991"
 
     with pytest.raises(ValueError, match=error):
@@ -394,9 +399,12 @@ def test_dote_rejects_unpaired_surrogates_before_publication(
     )
     out = tmp_path / "out"
     out.write_bytes(b"previous")
+    # Chunk assembly writes through single_track, the format converters through dote_export.
     writers = [
-        mocker.spy(track, name)
+        mocker.spy(module, name)
+        for module in (track, dote_export)
         for name in ("atomic_output", "write_bytes_atomic", "write_text_atomic")
+        if hasattr(module, name)
     ]
 
     with pytest.raises(
