@@ -819,3 +819,32 @@ def test_chunk_digests_beyond_cache_limit_are_refused_before_writing(
         (store.podcast_dir / path).read_bytes() == data
         for path, data in previous.items()
     )
+
+
+def test_preflight_covers_configured_voxhelm_service_url(episode, monkeypatch):
+    from podcast_transcript.backends import Voxhelm
+
+    store, previous = episode
+    backend = Voxhelm(
+        api_base="https://voxhelm.example.test/v1",
+        api_key="invented-key",
+        model_name="m",
+        language="en",
+        prompt="p",
+    )
+    settings = single_track._backend_settings_metadata(backend)
+    assert settings["service"] == backend.cache_service_identity
+    without_service = {k: v for k, v in settings.items() if k != "service"}
+    limit = len(json.dumps(without_service, sort_keys=True).encode()) + 5
+    monkeypatch.setattr(single_track, "CONTROL_MAX_BYTES", limit)
+
+    def unavailable(self):
+        raise AssertionError("Preparation can discard transcripts of a changed source")
+
+    monkeypatch.setattr(audio.Audio, "prepare_audio_for_transcription", unavailable)
+    with pytest.raises(RuntimeError, match="Previous transcripts were preserved"):
+        single_track.transcribe(store.url, backend)
+    assert all(
+        (store.podcast_dir / path).read_bytes() == data
+        for path, data in previous.items()
+    )

@@ -255,10 +255,13 @@ transcribe --version
 For transcription, `--language`, `--model` and `--prompt` override the corresponding environment
 and `.env` settings (`TRANSCRIPT_LANGUAGE`, `TRANSCRIPT_MODEL_NAME`, `TRANSCRIPT_PROMPT`) for this
 invocation. The selected model, language and prompt identify the transcript cache, so a different
-prompt transcribes the episode again. The episode's `cache.json` is limited to 64 KiB: backend,
-model, language and prompt settings beyond it are refused before the audio is prepared, and
-settings that exceed it only together with the per-chunk audio digests are refused before any
-transcript is written.
+prompt transcribes the episode again. The episode's `cache.json` is limited to 64 KiB and is
+checked twice. Configured settings (backend, model, language, prompt, MLX word timestamps,
+Voxhelm service URL) beyond the limit are refused before the audio is prepared, so the published
+transcripts stay untouched. The local model fingerprint and the per-chunk audio digests are known
+only after preparation; settings that exceed the limit only together with them are refused before
+any new transcript is written. Preparing a changed local source has by then already discarded the
+transcripts of the old source, as it does on every run.
 Before accessing the source, the default backend checks for `whisper-cli` on PATH and a regular
 model file. Relative model paths resolve from `TRANSCRIPT_HOME/whisper-cpp-models/`;
 an absolute path selects the file directly. Local restore needs no media tools.

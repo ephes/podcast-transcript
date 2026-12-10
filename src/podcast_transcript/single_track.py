@@ -181,20 +181,25 @@ def _directory_model_identity(path: Path, info: os.stat_result) -> str:
 
 
 def _backend_settings_metadata(backend: TranscriptionBackend) -> dict:
-    """The configured settings part of the cache metadata, without hashing."""
-    return {
+    """The cache metadata known from configuration, without hashing a model."""
+    metadata = {
         "backend": type(backend).__name__,
         "model": getattr(backend, "model_name", None),
         "language": getattr(backend, "language", None),
         "prompt": getattr(backend, "prompt", None),
     }
+    if isinstance(backend, MLX):
+        metadata["word_timestamps"] = backend.word_timestamps
+    if isinstance(backend, Voxhelm):
+        metadata["service"] = backend.cache_service_identity
+    return metadata
 
 
 def _check_cache_metadata_size(metadata: dict, consequence: str) -> None:
     if len(json.dumps(metadata, sort_keys=True).encode("utf-8")) > CONTROL_MAX_BYTES:
         raise RuntimeError(
             "Transcription settings exceed the cache.json size limit; shorten the "
-            f"prompt, model or language. {consequence}"
+            f"prompt, model, language or service URL. {consequence}"
         )
 
 
@@ -214,10 +219,6 @@ def backend_cache_metadata(backend: TranscriptionBackend) -> dict:
         identity = local_model_identity(model_path)
         if identity is not None:
             metadata["local_model_sha256"] = identity
-    if isinstance(backend, MLX):
-        metadata["word_timestamps"] = backend.word_timestamps
-    if isinstance(backend, Voxhelm):
-        metadata["service"] = backend.cache_service_identity
     return metadata
 
 
