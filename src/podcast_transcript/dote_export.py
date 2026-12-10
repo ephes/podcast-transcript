@@ -178,6 +178,21 @@ def _write_plaintext(cues: tuple[_ExportCue, ...], plaintext_path: Path) -> None
                 write_complete(target.write, cue.text)
 
 
+def convert_to_notes(dote_path: Path, notes_path: Path) -> None:
+    cues = _load_standalone_export_cues(dote_path, notes_path)
+    with atomic_output(notes_path) as temporary:
+        with temporary.open("x", encoding="utf-8", newline="") as target:
+            for index, cue in enumerate(cues):
+                if index:
+                    write_complete(target.write, "\n")
+                timestamp = _format_timecode(cue.start_ms, separator=".")
+                speaker = f" {cue.speaker}" if cue.speaker else ""
+                write_complete(target.write, f"[{timestamp}]{speaker}\n")
+                write_complete(target.write, cue.text)
+                if not cue.text.endswith("\n"):
+                    write_complete(target.write, "\n")
+
+
 def _check_subtitles(
     render: Callable[[Iterable[_ExportCue], TextIO], None],
     cues: Iterable[_ExportCue],
@@ -211,6 +226,7 @@ def export_cli() -> int:
         "vtt": convert_to_webvtt,
         "srt": convert_to_srt,
         "txt": convert_to_plaintext,
+        "notes": convert_to_notes,
     }
     parser = argparse.ArgumentParser(description="Export a local DOTe JSON transcript.")
     parser.add_argument("source", type=Path, help="Edited DOTe JSON file")
