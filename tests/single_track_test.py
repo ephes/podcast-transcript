@@ -1642,3 +1642,42 @@ def test_webvtt_replaces_nul_in_cue_text(tmp_path, text, expected):
         f"WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n{expected}\n"
     )
     assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("quiet", [False, True])
+def test_cli_transcribes_literal_local_path(tmp_path, monkeypatch, capsys, quiet):
+    import sys
+    import wave
+
+    import podcast_transcript
+    from podcast_transcript.single_track import settings
+
+    source = tmp_path / "Mix [/] [bold]x[/bold].wav"
+    source.parent.mkdir(parents=True)
+    with wave.open(str(source), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav.writeframes(bytes(32000))
+
+    cache = tmp_path / "[bold]cache :smile:"
+    monkeypatch.setattr(settings, "transcript_dir", cache)
+    backend = RecordingBackend("test", "synthetic transcript")
+    monkeypatch.setattr(podcast_transcript, "groq_from_settings", lambda _: backend)
+    args = ["transcribe", "--backend", "groq", str(source)]
+    monkeypatch.setattr(sys, "argv", args + (["--quiet"] if quiet else []))
+
+    with pytest.raises(SystemExit) as result:
+        podcast_transcript.transcribe_cli()
+
+    output = capsys.readouterr().out
+    assert result.value.code == 0, output
+    assert backend.calls
+    assert "Transcription complete!" in output
+    assert next(cache.rglob("*.txt")).read_text() == "synthetic transcript"
+    if quiet:
+        assert all(
+            line.startswith(("Transcript in ", "Transcription complete!"))
+            for line in output.splitlines()
+        )
+    else:
+        assert f"Starting transcription for: {source}\n" in output
+        assert f"Resampling {cache}/" in output

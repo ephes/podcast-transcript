@@ -16,7 +16,7 @@ from pathlib import Path
 from time import monotonic
 from urllib.parse import unquote, urlparse
 
-from rich import print as rprint
+from .progress import print_progress
 
 from .config import private_mkdir, settings
 from .input_admission import file_generation
@@ -222,7 +222,7 @@ def download(url: str, target_path: Path) -> None:
 
     # Each blocking operation is also bounded, even for very short total budgets.
     timeout = httpx.Timeout(min(60.0, total_seconds), connect=min(30.0, total_seconds))
-    rprint(f"Downloading {safe_display_source(url)} to {target_path}")
+    print_progress(f"Downloading {safe_display_source(url)} to {target_path}")
     try:
         with atomic_output(target_path) as tmp_path:
             with httpx.Client(
@@ -323,7 +323,7 @@ def get_audio_duration(path) -> float:
 
 
 def resample_audio(input_path: Path, output_path: Path) -> None:
-    rprint(f"Resampling {input_path} to {output_path}")
+    print_progress(f"Resampling {input_path} to {output_path}")
     # resample the audio file to 16khz
     with atomic_output(output_path) as tmp_path:
         run_checked(
@@ -438,7 +438,9 @@ class Audio:
         if cached == metadata:
             return
         if cached is not None:
-            rprint("Transcription settings changed, discarding cached transcripts")
+            print_progress(
+                "Transcription settings changed, discarding cached transcripts"
+            )
         self._remove_cached_transcripts()
         private_mkdir(self.podcast_dir)
         write_text_atomic(
@@ -474,7 +476,9 @@ class Audio:
         Make sure the audio file is resampled to 16khz.
         """
         self.validate_storage_roles()
-        rprint("make sure audio file is resampled: ", self.resampled_episode_path)
+        print_progress(
+            f"make sure audio file is resampled: {self.resampled_episode_path}"
+        )
         if not self.resampled_episode_path.exists():
             resample_audio(self.episode_path, self.resampled_episode_path)
         if self.resampled_episode_path.stat().st_size >= RESAMPLED_MAX_BYTES:
@@ -545,12 +549,12 @@ class Audio:
         durable_unlink(self.chunks_manifest_path)
         self._remove_generated_chunks()
         if exceeds_limit:
-            rprint(f"Splitting {self.resampled_episode_path} into chunks")
+            print_progress(f"Splitting {self.resampled_episode_path} into chunks")
             chunk_names = self._split_resampled_episode()
         else:
             sync_file(self.resampled_episode_path)
             sync_directory(self.episode_chunks_dir)
-            rprint(f"Creating symlink to {self.resampled_episode_path}")
+            print_progress(f"Creating symlink to {self.resampled_episode_path}")
             with atomic_output(self.episode_chunks_dir / "chunk_000.mp3") as tmp_path:
                 tmp_path.symlink_to(self.resampled_episode_path.name)
             chunk_names = ["chunk_000.mp3"]

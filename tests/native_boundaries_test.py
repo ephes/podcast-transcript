@@ -289,6 +289,7 @@ def test_capture_requires_owned_kqueue_exit_observation(mocker, observation):
         KQ_EV_ERROR=16384,
         KQ_NOTE_EXIT=1 << 31,
     )
+    mocker.patch.object(safe_io, "sys", SimpleNamespace(platform="darwin"))
     mocker.patch.object(safe_io, "select", kqueue)
 
     def event(*, pid=123, filter_id=kqueue.KQ_FILTER_PROC, flags=0, fflags=0, data=0):

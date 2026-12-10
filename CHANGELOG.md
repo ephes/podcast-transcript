@@ -19,6 +19,10 @@ Unreleased
 
 ### Fixes
 
+- Print transcription progress literally on stdout so bracketed paths survive Rich formatting.
+  Use `--quiet` to suppress progress while retaining final results and diagnostics.
+- Linux type checking now skips the kqueue fallback used on systems without waitid.
+
 - Ctrl-C during transcription prints `Aborted.` and exits with status 130. A lock-release warning remains visible if cleanup fails.
 
 - Handle CLI help, version and argument errors before loading settings or creating directories.
