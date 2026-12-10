@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager, nullcontext, redirect_stdout
 import json
 import os
 import importlib.util
@@ -189,22 +188,26 @@ def effective_settings(settings: Settings, args: argparse.Namespace) -> Settings
     return result
 
 
-@contextmanager
-def _diagnostics_to_stderr():
-    """Route Python output and inherited child-process stdout to stderr."""
-    stdout = sys.stdout
-    stdout.flush()
-    with os.fdopen(os.dup(1), "wb") as saved_stdout:
-        os.dup2(2, 1)
-        try:
-            with redirect_stdout(sys.stderr):
-                try:
-                    yield
-                finally:
-                    # A backend may still hold the original Python stream.
-                    stdout.flush()
-        finally:
-            os.dup2(saved_stdout.fileno(), 1)
+def _divert_stdout_to_stderr() -> int:
+    """Send all later stdout to stderr and return a private descriptor for the result.
+
+    fd 1 stays redirected until the process exits, so Python, native and
+    child-process output, including buffers flushed at exit, goes to stderr.
+    """
+    sys.stdout.flush()
+    try:
+        os.fstat(2)
+    except OSError:
+        # Closed stderr: os.dup(1) would take fd 2 and keep fd 1 on stdout.
+        null = os.open(os.devnull, os.O_WRONLY)
+        if null != 2:
+            os.dup2(null, 2)
+            os.close(null)
+        sys.stderr = open(2, "w", closefd=False)
+    result_fd = os.dup(1)  # Not inherited by child processes.
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    return result_fd
 
 
 def transcribe_cli():
@@ -295,16 +298,16 @@ def transcribe_cli():
             sys.exit("Inspection failed. Check the configuration and cache paths.")
         sys.exit(status)
 
+    result_fd = _divert_stdout_to_stderr() if args.json else None
     console = Console(stderr=args.json)
     try:
-        with _diagnostics_to_stderr() if args.json else nullcontext():
-            paths = _run(args, backend_choices, console)
+        paths = _run(args, backend_choices, console)
 
-        if args.json:
-            sys.stdout.write(
-                json.dumps({name: str(path) for name, path in paths.items()}) + "\n"
-            )
-            sys.stdout.flush()
+        if result_fd is not None:
+            with open(result_fd, "w", encoding="utf-8") as result:
+                result.write(
+                    json.dumps({name: str(path) for name, path in paths.items()}) + "\n"
+                )
         elif args.restore_last_success:
             for name, path in paths.items():
                 print_output_path(console, f"Restored {name}:", path)

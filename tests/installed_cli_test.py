@@ -121,10 +121,12 @@ def test_invalid_configured_backend_precedes_media_checks(tmp_path):
     assert not result.stdout
 
 
+@pytest.mark.parametrize("closed_stderr", [False, True])
 @pytest.mark.parametrize("restore", [False, True])
 @pytest.mark.parametrize("fail", [False, True])
-def test_json_output_contract(tmp_path, restore, fail):
+def test_json_output_contract(tmp_path, restore, fail, closed_stderr):
     script = """
+        import ctypes
         import subprocess
         import sys
         from pathlib import Path
@@ -133,6 +135,8 @@ def test_json_output_contract(tmp_path, restore, fail):
 
         def run(source, *args):
             print("backend progress")
+            # Native stdio stays buffered on a pipe until the process exits.
+            ctypes.CDLL(None).printf(b"native progress\\n")
             subprocess.run([sys.executable, "-c", "print('child progress')"], check=True)
             if source == "fail":
                 raise ValueError("synthetic failure")
@@ -150,15 +154,18 @@ def test_json_output_contract(tmp_path, restore, fail):
         cli.transcribe_cli()
     """
     args = ["--restore-last-success"] if restore else ["--backend", "groq"]
+    command = [
+        sys.executable,
+        "-c",
+        textwrap.dedent(script),
+        "--json",
+        *args,
+        "fail" if fail else "episode.wav",
+    ]
+    if closed_stderr:
+        command = ["sh", "-c", 'exec "$@" 2>&-', "sh", *command]
     result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            textwrap.dedent(script),
-            "--json",
-            *args,
-            "fail" if fail else "episode.wav",
-        ],
+        command,
         cwd=tmp_path,
         env={
             **os.environ,
@@ -169,12 +176,14 @@ def test_json_output_contract(tmp_path, restore, fail):
         capture_output=True,
         timeout=15,
     )
-    assert "backend progress" in result.stderr
-    assert "child progress" in result.stderr
+    if not closed_stderr:
+        for line in ("backend progress", "native progress", "child progress"):
+            assert line in result.stderr
     if fail:
         assert result.returncode == 1
         assert result.stdout == ""
-        assert "synthetic failure" in result.stderr
+        if not closed_stderr:
+            assert "synthetic failure" in result.stderr
     else:
         assert result.returncode == 0, result.stderr
         paths = json.loads(result.stdout)
