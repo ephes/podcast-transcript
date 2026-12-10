@@ -163,8 +163,8 @@ def _write_subtitles(
             render(cues, target)
 
 
-# Some SRT players interpret HTML tags and brace-delimited formatting codes.
-_SRT_LABEL_PUNCTUATION = str.maketrans("<>{}", "＜＞｛｝")
+# Some SRT players interpret HTML tags, brace-delimited codes and backslash escapes.
+_SRT_LABEL_PUNCTUATION = str.maketrans("<>{}\\", "＜＞｛｝＼")
 
 
 def _render_srt(

@@ -330,7 +330,7 @@ def test_check_with_write_and_search_only_tempdir(
 def test_subtitle_speaker_labels(tmp_path, source, export, fmt, clipped):
     rows = [
         ({"speakerDesignation": "A"}, "Hello & hi"),
-        ({"speakerDesignation": " B\r\n\n <i>&{}\0 "}, "Second"),
+        ({"speakerDesignation": " B\\Name\r\n\n <i>&{}\0 "}, "Second"),
         ({}, "Third"),
         ({"speakerDesignation": " \t"}, "Fourth"),
         ({"speakerDesignation": "Skipped"}, " "),
@@ -359,9 +359,18 @@ def test_subtitle_speaker_labels(tmp_path, source, export, fmt, clipped):
     blocks = target.read_text().rstrip("\n").split("\n\n")
     if fmt == "vtt":
         assert blocks.pop(0) == "WEBVTT"
-        expected = ["<v A>Hello &amp; hi</v>", "<v B &lt;i&gt;&amp;{}�>Second</v>"]
+        expected = [
+            "<v A>Hello &amp; hi</v>",
+            "<v B\\Name &lt;i&gt;&amp;{}�>Second</v>",
+        ]
     else:
-        expected = ["A: Hello & hi", "B ＜i＞&｛｝�: Second"]
+        expected = ["A: Hello & hi", "B＼Name ＜i＞&｛｝�: Second"]
+    second_span = (
+        "00:00:00.500 --> 00:00:01.500" if clipped else "00:00:01.000 --> 00:00:02.000"
+    )
+    if fmt == "srt":
+        second_span = second_span.replace(".", ",")
+    assert second_span in blocks[1].splitlines()
     assert [block.splitlines()[-1] for block in blocks] == [
         *expected,
         "Third",
