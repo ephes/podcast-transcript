@@ -5,15 +5,18 @@ import json
 import os
 import re
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import closing
 from html import escape
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
 from . import display_path
 from .safe_io import (
     PublicationUncertainError,
     atomic_output,
+    regular_file_blocks,
     write_complete,
     write_text_atomic,
 )
@@ -167,6 +170,31 @@ def _write_plaintext(cues: tuple[_ExportCue, ...], plaintext_path: Path) -> None
                 write_complete(target.write, cue.text)
 
 
+def _check_subtitles(
+    writer: Callable[[Iterable[_ExportCue], Path], None],
+    cues: Iterable[_ExportCue],
+    destination: Path,
+) -> int:
+    with TemporaryDirectory() as directory:
+        rendered = Path(directory) / "expected"
+        writer(cues, rendered)
+        with rendered.open("rb") as expected:
+            try:
+                with closing(regular_file_blocks(destination)) as blocks:
+                    matches = all(
+                        expected.read(len(block)) == block for block in blocks
+                    )
+            except FileNotFoundError:
+                print(f"Missing: {display_path(destination)}")
+                return 5
+            matches = matches and not expected.read(1)
+    if matches:
+        print(f"Up to date: {display_path(destination)}")
+        return 0
+    print(f"Differs: {display_path(destination)}")
+    return 4
+
+
 def export_cli() -> int:
     converters = {
         "podlove": convert_dote_to_podlove,
@@ -186,7 +214,14 @@ def export_cli() -> int:
         help="VTT/SRT only: export from START (inclusive) to END (exclusive) in "
         "milliseconds, with timestamps relative to START",
     )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Compare an existing SRT/VTT file byte for byte with this renderer's output.",
+    )
     args = parser.parse_args()
+    if args.check and args.format not in {"vtt", "srt"}:
+        parser.error("--check requires --format vtt or srt")
     if args.clip_ms is not None:
         if args.format not in {"vtt", "srt"}:
             parser.error("--clip-ms requires --format vtt or srt")
@@ -194,13 +229,25 @@ def export_cli() -> int:
         if not 0 <= start < end:
             parser.error("--clip-ms requires 0 <= START < END")
     try:
-        if args.clip_ms is None:
+        if args.clip_ms is None and not args.check:
             converters[args.format](args.source, args.destination)
         else:
-            cues = _load_standalone_export_cues(args.source, args.destination)
+            cues: Iterable[_ExportCue] = _load_standalone_export_cues(
+                args.source, args.destination
+            )
+            if args.clip_ms is not None:
+                cues = _clip_subtitles(cues, start, end)
             writer = _write_webvtt if args.format == "vtt" else _write_srt
-            writer(_clip_subtitles(cues, start, end), args.destination)
+            if args.check:
+                return _check_subtitles(writer, cues, args.destination)
+            writer(cues, args.destination)
     except PublicationUncertainError as exc:
+        if args.check:
+            print(
+                f"Cannot render temporary subtitles: {display_path(exc)}",
+                file=sys.stderr,
+            )
+            return 1
         # The export already replaced the destination; only its durability is unknown.
         print(
             f"Exported {display_path(args.destination)}, but it may not survive a crash: "

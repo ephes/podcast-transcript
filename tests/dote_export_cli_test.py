@@ -223,3 +223,46 @@ def test_clip_without_cues_writes_an_empty_export(
     result = export(clip_source, "--format", fmt, "--clip-ms", "20000", "30000", target)
     assert result.returncode == 0, result.stderr
     assert target.read_text() == expected
+
+
+@pytest.mark.parametrize(
+    "fmt, clip, field, value",
+    [
+        ("srt", [], "text", "Corrected"),
+        ("vtt", ["--clip-ms", "1000", "3000"], "startTime", "00:00:01,010"),
+    ],
+)
+def test_check_subtitles(tmp_path, source, export, fmt, clip, field, value):
+    target = tmp_path / "subtitles" / fmt
+    args = [source, "--format", fmt, *clip, target]
+
+    def check(code, message):
+        original = source.read_bytes()
+        previous = target.read_bytes() if target.exists() else None
+        result = export(*args, "--check")
+        assert result.returncode == code, result.stderr
+        assert result.stdout.strip() == f"{message}: {target}"
+        assert source.read_bytes() == original
+        if previous is None:
+            assert not target.parent.exists()
+        else:
+            assert target.read_bytes() == previous
+
+    check(5, "Missing")
+    assert export(*args).returncode == 0
+    check(0, "Up to date")
+    transcript = json.loads(source.read_text())
+    transcript["lines"][0][field] = value
+    source.write_text(json.dumps(transcript))
+    check(4, "Differs")
+    assert export(*args).returncode == 0
+    check(0, "Up to date")
+
+
+@pytest.mark.parametrize("fmt", ["txt", "podlove"])
+def test_check_rejects_other_formats(tmp_path, source, export, fmt):
+    target = tmp_path / "out"
+    result = export(source, "--format", fmt, target, "--check")
+    assert result.returncode == 2
+    assert "--check requires" in result.stderr
+    assert not target.exists()

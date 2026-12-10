@@ -342,6 +342,18 @@ that refers to the source file exits with an error and preserves the existing fi
 new file is already in place but its directory cannot be synced, the command exits
 with status 3: the export is visible but may not survive a crash.
 
+To check subtitles after editing the DOTe file, run:
+
+```shell
+dote-export corrected.dote.json --format srt corrected.srt --check
+```
+
+The check compares a regular subtitle file byte for byte with this renderer’s current
+output. Other valid subtitle formatting can therefore count as a difference. Use the same
+`--clip-ms` bounds as the original export. Exit 0 means the bytes match, 4 means they
+differ, and 5 means the destination is missing. The check leaves both paths untouched.
+To refresh stale subtitles, rerun the command without `--check`.
+
 For a clip cut from 10 to 12 seconds, export subtitles on the clip’s own timeline:
 
 ```shell
