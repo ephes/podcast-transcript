@@ -340,3 +340,11 @@ def test_dotenv_refuses_unsafe_input(tmp_path, monkeypatch, kind):
     assert "synthetic-secret" not in str(error.value)
     assert "groq_api_key" not in vars(settings)
     assert not (tmp_path / "transcripts").exists()
+
+
+def test_backend_setting_precedence(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path))
+    (tmp_path / ".env").write_text("TRANSCRIPT_BACKEND=groq\n")
+    assert Settings().transcript_backend == "groq"
+    monkeypatch.setenv("TRANSCRIPT_BACKEND", "mlx")
+    assert Settings().transcript_backend == "mlx"

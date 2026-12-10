@@ -121,7 +121,7 @@ def whisper_cpp_from_settings_and_args(
         model_name=my_settings.transcript_model_name,
         language=my_settings.transcript_language,
         prompt=my_settings.transcript_prompt,
-        processors=args.processors,
+        processors=4 if args.processors is None else args.processors,
     )
     if shutil.which("whisper-cli") is None:
         raise RuntimeError(
@@ -202,9 +202,8 @@ def transcribe_cli():
     parser.add_argument(
         "--backend",
         choices=["groq", "mlx", "voxhelm", "whisper-cpp"],
-        default="whisper-cpp",
         help=(
-            "Transcription backend. Choose 'groq' for Groq-based transcription, "
+            "Overrides TRANSCRIPT_BACKEND. Choose 'groq' for Groq-based transcription, "
             "'mlx' for MLX-based local transcription, 'voxhelm' for a remote "
             "Voxhelm service, or 'whisper-cpp' for whisper-cpp based local "
             "transcription (default)."
@@ -213,7 +212,6 @@ def transcribe_cli():
     parser.add_argument(
         "--processors",
         type=positive_processors,
-        default=4,
         help=(
             "Positive integer number of processors for whisper-cpp based local transcription. "
             "Defaults to 4. Only applicable when using whisper-cpp backend. When whisper-cpp "
@@ -256,7 +254,13 @@ def transcribe_cli():
             run_settings.transcript_model_name = args.model
         if args.prompt is not None:
             run_settings.transcript_prompt = args.prompt
-        if args.backend == "mlx":
+        backend_name = args.backend or run_settings.transcript_backend
+        if args.processors is not None and backend_name != "whisper-cpp":
+            print(
+                "--processors only applies to whisper-cpp and will be ignored.",
+                file=sys.stderr,
+            )
+        if backend_name == "mlx":
             if importlib.util.find_spec("mlx_whisper") is None:
                 console.print(
                     "MLX backend dependencies are not installed.", style="red"
@@ -278,14 +282,17 @@ def transcribe_cli():
                 console.print("Note: MLX runs on macOS on Apple Silicon.", style="dim")
                 exit(1)
             backend = mlx_from_settings(run_settings)
-        elif args.backend == "voxhelm":
+        elif backend_name == "voxhelm":
             backend = voxhelm_from_settings(run_settings)
-        elif args.backend == "groq":
+        elif backend_name == "groq":
             backend = groq_from_settings(run_settings)
-        elif args.backend == "whisper-cpp":
+        elif backend_name == "whisper-cpp":
             backend = whisper_cpp_from_settings_and_args(run_settings, args)
         else:
-            console.print("[red]Invalid service argument.[/red]")
+            console.print(
+                "TRANSCRIPT_BACKEND must be groq, mlx, voxhelm or whisper-cpp.",
+                style="red",
+            )
             exit(1)
         transcript_paths = transcribe(mp3_url, backend)
         for name, path in transcript_paths.items():
@@ -294,6 +301,11 @@ def transcribe_cli():
             )
         console.print("[green]Transcription complete![/green]")
         exit(0)
+    except KeyboardInterrupt as exc:
+        print("Abgebrochen", file=sys.stderr)
+        if _EPISODE_LOCK_RELEASE_WARNING in getattr(exc, "__notes__", ()):
+            print(_EPISODE_LOCK_RELEASE_WARNING, file=sys.stderr)
+        sys.exit(130)
     except Exception as e:
         console.print(
             f"Error during transcription: {safe_diagnostic(str(e))}",

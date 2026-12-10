@@ -174,6 +174,9 @@ where you run `transcribe`. Short-audio chunk links work with relative paths, in
 
 You can also set the following environment variables or specify them in the .env file:
 
+- **TRANSCRIPT_BACKEND** selects the default backend (`whisper-cpp`, `groq`, `mlx` or `voxhelm`).
+  For example, set `TRANSCRIPT_BACKEND=voxhelm` for repeated Voxhelm runs. The environment
+  overrides `.env`, and `--backend` overrides both. The built-in default is `whisper-cpp`.
 - **TRANSCRIPT_MODEL_NAME**: The name of the model to use for the transcript
   (default is "ggml-large-v3.bin" for whisper-cpp, "whisper-large-v3" for Groq and "mlx-community/whisper-large-v3-mlx" for MLX).
 - **TRANSCRIPT_PROMPT**: The prompt to use for the transcription (default is "podcast-transcript").
@@ -262,14 +265,17 @@ transcripts stay untouched. The local model fingerprint and the per-chunk audio 
 only after preparation; settings that exceed the limit only together with them are refused before
 any new transcript is written. Preparing a changed local source has by then already discarded the
 transcripts of the old source, as it does on every run.
-Before accessing the source, the default backend checks for `whisper-cli` on PATH and a regular
+Before accessing the source, whisper-cpp checks for `whisper-cli` on PATH and a regular
 model file. Relative model paths resolve from `TRANSCRIPT_HOME/whisper-cpp-models/`;
 an absolute path selects the file directly. Local restore needs no media tools.
 
 `--processors` accepts a positive integer (1 or greater, default 4), with no upper cap.
 Invalid values fail at argument parsing before backend construction or audio preparation.
+Other backends print a warning when you supply `--processors`.
 The count applies to whisper-cpp CPU processing; GPU processing ignores it. The public
 `WhisperCpp` constructor enforces the same positive-integer requirement.
+
+Press Ctrl-C during transcription to cancel. The CLI prints `Abgebrochen` and exits with status 130.
 
 Example:
 
@@ -872,7 +878,7 @@ rm -r ~/.podcast-transcripts/transcripts/<episode-directory>  # or $TRANSCRIPT_D
 1. **Clone the repository**:
 
 ```shell
-git clone https://github.com/yourusername/podcast-transcript.git
+git clone https://github.com/ephes/podcast-transcript.git
 cd podcast-transcript
 ```
 

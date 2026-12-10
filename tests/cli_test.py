@@ -166,6 +166,9 @@ def test_cli_successful_backend_dispatch(
     monkeypatch.setenv("VOXHELM_API_KEY", "invented-voxhelm-key")
     for key in ("TRANSCRIPT_MODEL_NAME", "TRANSCRIPT_LANGUAGE", "TRANSCRIPT_PROMPT"):
         monkeypatch.delenv(key, raising=False)
+    if custom and backend_name is not None:
+        # Exercise env-only selection for Voxhelm and CLI precedence for the others.
+        monkeypatch.setenv("TRANSCRIPT_BACKEND", "voxhelm")
     if custom:
         monkeypatch.setenv("TRANSCRIPT_MODEL_NAME", "env-model")
         monkeypatch.setenv("TRANSCRIPT_LANGUAGE", "fr")
@@ -178,7 +181,7 @@ def test_cli_successful_backend_dispatch(
     source = tmp_path / "local audio.wav"
     source.write_bytes(b"synthetic source")
     args = ["transcribe", str(source)]
-    if backend_name is not None:
+    if backend_name is not None and not (custom and backend_name == "voxhelm"):
         args.extend(["--backend", backend_name])
     if custom:
         args.extend(
@@ -269,7 +272,9 @@ def test_cli_successful_backend_dispatch(
         "Synthetic vocabulary" if custom else "podcast-transcript"
     )
     assert calls == [str(source)]
-    output = capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert ("--processors" in captured.err) == (custom and selected != "whisper-cpp")
+    output = captured.out
     assert "Transcription complete!" in output
     if selected != "groq":
         assert "GROQ_API_KEY" not in output

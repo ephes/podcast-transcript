@@ -7,6 +7,9 @@ Unreleased
 
 ### Features
 
+- Set `TRANSCRIPT_BACKEND` in the environment or `.env` to choose a default backend.
+  Override it per run with `--backend`. Supplying `--processors` with another backend prints a warning.
+
 - Use `--language` and `--model` to override backend settings for one transcription.
   Use `--version` to display the installed package version.
 
@@ -15,6 +18,8 @@ Unreleased
 - Use `--prompt` to override `TRANSCRIPT_PROMPT` for one transcription. The prompt is part of the transcript cache identity, so a different prompt transcribes the episode again. Settings whose `cache.json` would exceed the 64 KiB control-file limit are refused instead of leaving a cache the next run rejects: configured settings are checked before the audio is prepared, and together with the local model fingerprint and per-chunk audio digests, which are known only after preparation, before any new transcript is written.
 
 ### Fixes
+
+- Ctrl-C during transcription prints `Abgebrochen` and exits with status 130. A lock-release warning remains visible if cleanup fails.
 
 - Handle CLI help, version and argument errors before loading settings or creating directories.
   Check whisper-cli and the selected local model before downloading or preparing audio.

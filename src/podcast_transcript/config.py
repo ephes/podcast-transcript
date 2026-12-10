@@ -18,6 +18,7 @@ CONFIGURATION_KEYS = frozenset(
         "GROQ_API_KEY",
         "VOXHELM_API_BASE",
         "VOXHELM_API_KEY",
+        "TRANSCRIPT_BACKEND",
         "TRANSCRIPT_PROMPT",
         "TRANSCRIPT_MODEL_NAME",
         "TRANSCRIPT_LANGUAGE",
@@ -117,6 +118,7 @@ class Settings:
     transcript_home: Path
     transcript_dir: Path
     groq_api_key: str | None = None
+    transcript_backend: str = "whisper-cpp"
     transcript_prompt: str = "podcast-transcript"
     transcript_model_name: str | None = None
     transcript_language: str = "en"
