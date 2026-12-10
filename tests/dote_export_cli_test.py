@@ -213,3 +213,13 @@ def test_invalid_clip_preserves_destination(tmp_path, clip_source, export, fmt, 
     assert result.returncode == 2
     assert "--clip-ms" in result.stderr
     assert target.read_bytes() == b"previous"
+
+
+@pytest.mark.parametrize("fmt, expected", [("vtt", "WEBVTT\n"), ("srt", "")])
+def test_clip_without_cues_writes_an_empty_export(
+    tmp_path, clip_source, export, fmt, expected
+):
+    target = tmp_path / "out"
+    result = export(clip_source, "--format", fmt, "--clip-ms", "20000", "30000", target)
+    assert result.returncode == 0, result.stderr
+    assert target.read_text() == expected
