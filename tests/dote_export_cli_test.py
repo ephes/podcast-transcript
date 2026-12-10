@@ -27,9 +27,7 @@ def source(tmp_path):
 
 
 @pytest.fixture
-def export(tmp_path):
-    executable = shutil.which("dote-export", path=sysconfig.get_path("scripts"))
-    assert executable is not None, "install the project's CLI before testing"
+def run_cli(tmp_path):
     # A regular file cannot hold settings, models or transcript caches.
     unavailable = tmp_path / "unavailable"
     unavailable.touch()
@@ -40,12 +38,19 @@ def export(tmp_path):
     }
     env.update(PATH=str(tmp_path), TRANSCRIPT_HOME=str(unavailable))
 
-    def run(*args):
+    def run(command, *args):
+        executable = shutil.which(command, path=sysconfig.get_path("scripts"))
+        assert executable is not None, "install the project's CLI before testing"
         return subprocess.run(
             [executable, *args], env=env, capture_output=True, text=True, timeout=15
         )
 
     return run
+
+
+@pytest.fixture
+def export(run_cli):
+    return lambda *args: run_cli("dote-export", *args)
 
 
 @pytest.mark.parametrize(
@@ -474,3 +479,61 @@ def test_offset_rejects_other_formats(tmp_path, source, export, fmt):
     assert result.returncode == 2
     assert "--offset-ms requires" in result.stderr
     assert target.read_bytes() == b"previous"
+
+
+@pytest.mark.parametrize("duration, expected_status", [(2, 0), (1, 4)])
+def test_reading_speed_threshold(source, run_cli, duration, expected_status):
+    line = {
+        "startTime": "00:00:01,000",
+        "endTime": f"00:00:0{1 + duration},000",
+        "text": "a" * 30,
+    }
+    source.write_text(json.dumps({"lines": [line]}))
+    original = source.read_bytes()
+    result = run_cli("dote-reading-speed", source, "--max-cps", "15")
+    assert result.returncode == expected_status, result.stderr
+    expected = (
+        [
+            "00:00:01.000  30.0 characters/s (30 characters in 1000 ms)",
+            "Cues above limit: 1",
+        ]
+        if expected_status
+        else ["Cues above limit: 0"]
+    )
+    assert result.stdout.splitlines() == expected
+    assert source.read_bytes() == original
+
+
+def test_reading_speed_normalized_text_and_minimum_duration(source, run_cli):
+    lines = [
+        {
+            "startTime": f"00:00:0{i},000",
+            "endTime": f"00:00:0{i},000",
+            "text": text,
+            "speakerDesignation": "Host",
+        }
+        for i, text in enumerate(["", " \t", "e\u0301 \r\n\u00a0&", "🐍"])
+    ]
+    source.write_text(json.dumps({"lines": lines}))
+    result = run_cli("dote-reading-speed", source, "--max-cps", "999.5")
+    assert result.returncode == 4, result.stderr
+    assert result.stdout.splitlines() == [
+        "00:00:02.000  3000.0 characters/s (3 characters in 1 ms)",
+        "00:00:03.000  1000.0 characters/s (1 characters in 1 ms)",
+        "Cues above limit: 2",
+    ]
+
+
+@pytest.mark.parametrize("limit", ["0", "-1", "nan", "inf", "unknown"])
+def test_reading_speed_requires_positive_finite_limit(source, run_cli, limit):
+    result = run_cli("dote-reading-speed", source, "--max-cps", limit)
+    assert result.returncode == 2
+    assert "--max-cps" in result.stderr
+
+
+def test_reading_speed_invalid_source(source, run_cli):
+    source.write_text('{"lines": null}')
+    result = run_cli("dote-reading-speed", source, "--max-cps", "15")
+    assert result.returncode == 1
+    assert str(source) in result.stderr
+    assert result.stdout == ""

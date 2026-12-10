@@ -335,6 +335,20 @@ To regenerate subtitles from your corrections, run:
 dote-export corrected.dote.json --format srt corrected.srt
 ```
 
+Before exporting, you can check reading speed for the whole edited transcript offline.
+Choose a limit appropriate for your language and audience, for example 15 characters per second.
+
+```shell
+dote-reading-speed corrected.dote.json --max-cps 15
+```
+
+The check uses the same visible cues and display durations as the subtitle export.
+It counts Unicode code points in the normalized cue text, excluding all whitespace
+(including spaces and line breaks) and speaker labels. A combining mark counts
+separately. For each cue strictly above the limit, the command prints the start
+time and measured speed, followed by the total number of violations. Exit status
+is 0 within the limit, 4 for violations, 1 for an input error and 2 for invalid arguments.
+
 Choose `podlove`, `vtt`, `srt`, `txt` or `notes` for Podlove JSON, WebVTT, SubRip,
 plain text or timestamped conversation notes. The command works offline with just the DOTe file. A successful export
 replaces the destination and prints its path. An invalid transcript or a destination

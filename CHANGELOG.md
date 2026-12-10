@@ -7,6 +7,8 @@ Unreleased
 
 ### Features
 
+- Check edited DOTe subtitles with `dote-reading-speed SOURCE --max-cps LIMIT`. It reports the start time and reading speed of each cue above the selected limit.
+
 - Adjust VTT and SRT subtitles for an added or shortened intro with `dote-export --offset-ms MS`. Export and `--check` apply the offset after clipping.
 
 - Include DOTe speaker designations in WebVTT and SRT with `dote-export --speaker-labels`, including clipped exports and byte-for-byte checks.
