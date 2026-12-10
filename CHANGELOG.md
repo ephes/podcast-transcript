@@ -12,6 +12,8 @@ Unreleased
   keeps existing files) and 3 when the destination was replaced but its directory could not be
   synced (durability uncertain).
 
+- Inspect published exports and the previous generation with `transcribe --show-cache SOURCE`. Use `transcribe --show-config` to see effective values, their sources and local tool readiness. Both commands leave the transcript store untouched.
+
 - Set `TRANSCRIPT_BACKEND` in the environment or `.env` to choose a default backend.
   Override it per run with `--backend`. Supplying `--processors` with another backend prints a warning.
 

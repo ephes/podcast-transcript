@@ -26,7 +26,7 @@ import httpx
 
 from .progress import print_progress
 
-from .config import private_mkdir, settings
+from .config import DEFAULT_MODELS, private_mkdir, settings
 from .input_admission import file_generation
 from .transcript_validation import parse_dote_timecode, validate_whisper_transcript
 from .safe_io import (
@@ -192,7 +192,7 @@ class Groq:
     ):
         self.api_key = api_key
         if model_name is None:
-            model_name = "whisper-large-v3"
+            model_name = DEFAULT_MODELS["groq"]
         self.model_name = self.validate_model(model_name)
         self.language = language
         self.prompt = prompt
@@ -353,7 +353,7 @@ class MLX:
         language: str | None = None,
     ):
         if model_name is None:
-            model_name = "mlx-community/whisper-large-v3-mlx"
+            model_name = DEFAULT_MODELS["mlx"]
         # cannot validate model name because it could be a path to a local model
         self.model_name = model_name
         self.word_timestamps = word_timestamps
@@ -446,7 +446,7 @@ class Voxhelm:
             path += b"/v1"
         self._api_prefix = url.copy_with(raw_path=path)
         self.api_key = api_key
-        self.model_name = model_name or "gpt-4o-mini-transcribe"
+        self.model_name = model_name or DEFAULT_MODELS["voxhelm"]
         self.language = language
         self.prompt = prompt
 
@@ -525,7 +525,7 @@ class WhisperCpp:
         ):
             raise ValueError("processors must be a positive integer")
         if model_name is None:
-            model_name = "ggml-large-v3.bin"
+            model_name = DEFAULT_MODELS["whisper-cpp"]
         self.model_name = model_name
         self.model_path = settings.whisper_cpp_models_dir / model_name
         self.language = language

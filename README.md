@@ -255,6 +255,18 @@ transcribe --version
 ```
 
 `--help` and `--version` work without media tools and leave the transcript directories untouched.
+
+Use `transcribe --show-config` to see the effective settings and their sources. You can try
+overrides such as `transcribe --show-config --backend mlx --language de` before transcribing.
+API keys appear as set or not set. The tool preflight checks ffmpeg, ffprobe and the selected
+local backend's requirements. Exit 1 indicates an inspection or tool-check failure.
+
+Use `transcribe --show-cache SOURCE` with the original local path or full URL to print the
+episode directory, published export paths, any previous generation directory and the cached
+backend, model and language. Exit 0 means at least one published export is present. A missing
+or empty cache returns 1. This is a lock-free view, so files may change during a concurrent run.
+Both commands work offline and leave the transcript store untouched.
+
 For transcription, `--language`, `--model` and `--prompt` override the corresponding environment
 and `.env` settings (`TRANSCRIPT_LANGUAGE`, `TRANSCRIPT_MODEL_NAME`, `TRANSCRIPT_PROMPT`) for this
 invocation. The selected model, language and prompt identify the transcript cache, so a different
@@ -706,7 +718,7 @@ another path spelling or a hard link or symlink, raises `ValueError` before publ
 ### Regenerating cached Podlove, WebVTT or SRT exports
 
 To apply current cue text and timing rules to a cached `.podlove.json`, `.webvtt` or `.srt` export,
-delete that file in the episode cache directory and rerun the same transcription command with
+locate that file with `transcribe --show-cache SOURCE`, delete the listed export, and rerun the same transcription command with
 the same backend settings. The cached transcript is reused to regenerate the export.
 
 ### Cache directories from versions before 0.2.0
@@ -875,7 +887,8 @@ names the absent marker and the directory as well.
 
 ### Starting an episode over
 
-To force a fresh download and transcription of one episode, delete its directory and run
+To force a fresh download and transcription of one episode, identify its directory with
+`transcribe --show-cache SOURCE`, delete the reported episode directory, and run
 `transcribe` again:
 
 ```shell

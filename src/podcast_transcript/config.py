@@ -2,6 +2,7 @@ import math
 import os
 import shutil
 
+from functools import cached_property
 from pathlib import Path
 
 from rich.console import Console
@@ -14,6 +15,12 @@ from .directories import (
 )
 
 DOTENV_MAX_BYTES = 64 * 1024
+DEFAULT_MODELS = {
+    "groq": "whisper-large-v3",
+    "mlx": "mlx-community/whisper-large-v3-mlx",
+    "voxhelm": "gpt-4o-mini-transcribe",
+    "whisper-cpp": "ggml-large-v3.bin",
+}
 CONFIGURATION_KEYS = frozenset(
     {
         "GROQ_API_KEY",
@@ -59,6 +66,16 @@ def parse_env_line(line: str) -> tuple[str, str] | None:
     return key, value
 
 
+def storage_roots() -> tuple[Path, Path]:
+    home_value = os.getenv("TRANSCRIPT_HOME")
+    home = (
+        Path(home_value)
+        if home_value is not None
+        else Path.home() / ".podcast-transcripts"
+    )
+    return home, Path(os.getenv("TRANSCRIPT_DIR", str(home / "transcripts")))
+
+
 class Settings:
     """
     A base class for settings holding the applications root dir
@@ -83,30 +100,20 @@ class Settings:
     transcript_source_max_bytes: str | int = 2 * 1024**3
     transcript_source_total_timeout: str | float = 3600.0
 
-    def __init__(self):
+    @cached_property
+    def sources(self) -> dict[str, str]:
+        return {}
+
+    def __init__(self, *, create_dirs: bool = True):
         self.console = Console()
-        # Set the transcript home directory - this is special because we want to create
-        # the directory if it does not exist which is why we cannot wait until read_env_vars()
-        if (transcript_home := os.getenv("TRANSCRIPT_HOME")) is not None:
-            self.transcript_home = Path(transcript_home)
-        else:
-            self.transcript_home = Path.home() / ".podcast-transcripts"
-
-        # Create the transcript_home directory if it does not exist. Startup only
-        # provisions this root; publication syncs the entries it writes into.
-        if not self.transcript_home.is_dir():
-            private_mkdir(self.transcript_home)
-
-        # Set the transcript directory - this is special because we want to create
-        # the directory if it does not exist which is why we cannot wait until read_env_vars()
-        if (transcript_dir := os.getenv("TRANSCRIPT_DIR")) is not None:
-            self.transcript_dir = Path(transcript_dir)
-        else:
-            self.transcript_dir = self.transcript_home / "transcripts"
-
-        # Create the transcript directory if it does not exist
-        if not self.transcript_dir.is_dir():
-            private_mkdir(self.transcript_dir)
+        self.transcript_home, self.transcript_dir = storage_roots()
+        for key in ("TRANSCRIPT_HOME", "TRANSCRIPT_DIR"):
+            if key in os.environ:
+                self.sources[key] = "environment"
+        if create_dirs:
+            for path in (self.transcript_home, self.transcript_dir):
+                if not path.is_dir():
+                    private_mkdir(path)
 
         # Read the .env file
         env_file = self.transcript_home / ".env"
@@ -140,12 +147,14 @@ class Settings:
                     admitted[key] = value
         for key, value in admitted.items():
             setattr(self, key.lower(), value)
+            self.sources[key] = ".env"
 
     def read_env_vars(self):
         """Apply supported environment variables after dotenv settings."""
         for key in CONFIGURATION_KEYS:
             if (value := os.getenv(key)) is not None:
                 setattr(self, key.lower(), value)
+                self.sources[key] = "environment"
 
     @property
     def http_read_timeout_seconds(self) -> float:
@@ -232,4 +241,9 @@ def check_ffmpeg() -> None:
         )
 
 
-settings = Settings()
+def __getattr__(name: str) -> Settings:
+    if name == "settings":
+        from .runtime import settings
+
+        return settings
+    raise AttributeError(name)

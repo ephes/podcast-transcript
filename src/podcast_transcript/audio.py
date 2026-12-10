@@ -14,7 +14,23 @@ import uuid
 
 from pathlib import Path
 from time import monotonic
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
+
+from .episode_paths import (
+    EpisodePaths,
+    CACHE_FILENAME_MAX_BYTES,
+    CACHE_KEY_HASH_LENGTH as CACHE_KEY_HASH_LENGTH,
+    LATER_TRANSCRIPT_OUTPUT_SUFFIXES as LATER_TRANSCRIPT_OUTPUT_SUFFIXES,
+    READABLE_PREFIX_MAX_BYTES as READABLE_PREFIX_MAX_BYTES,
+    TRANSCRIPT_OUTPUT_LABELS as TRANSCRIPT_OUTPUT_LABELS,
+    TRANSCRIPT_OUTPUT_SUFFIXES,
+    _byte_prefix,
+    get_cache_key as get_cache_key,
+    get_cache_source,
+    get_title_from_string as get_title_from_string,
+    get_url_filename,
+    is_url as is_url,
+)
 
 from .progress import print_progress
 
@@ -66,28 +82,6 @@ GENERATED_CHUNK_RE = re.compile(r"chunk_\d{3,}\.(?:mp3|wav)")
 GENERATED_TRANSCRIPT_RE = re.compile(
     r"chunk_\d{3,}\.(?:json|whisper-cpp\.json|dote\.json|dote\.receipt\.json)"
 )
-CACHE_KEY_HASH_LENGTH = 12
-TRANSCRIPT_OUTPUT_LABELS = {
-    ".dote.json": "DOTe",
-    ".podlove.json": "podlove",
-    ".webvtt": "WebVTT",
-    ".srt": "SRT",
-    ".txt": "plain text",
-}
-TRANSCRIPT_OUTPUT_SUFFIXES = tuple(TRANSCRIPT_OUTPUT_LABELS)
-# Exports added after transcript generations were first cached and backed up.
-# Older generations lack them; they stay admitted and get them derived from DOTe.
-LATER_TRANSCRIPT_OUTPUT_SUFFIXES = (".srt",)
-# Preserve cache paths generated under the original 213-byte filename limit.
-CACHE_FILENAME_MAX_BYTES = 213
-READABLE_PREFIX_MAX_BYTES = CACHE_FILENAME_MAX_BYTES - max(
-    len(suffix) for suffix in (*TRANSCRIPT_OUTPUT_SUFFIXES, "_16khz.mp3")
-)
-
-
-def _byte_prefix(value: str, maximum: int) -> str:
-    """Shorten at a UTF-8 boundary, retaining short existing cache names."""
-    return value.encode("utf-8")[:maximum].decode("utf-8", errors="ignore")
 
 
 def _source_filename(name: str) -> str:
@@ -102,10 +96,6 @@ def _source_filename(name: str) -> str:
         _byte_prefix(stem, CACHE_FILENAME_MAX_BYTES - len(suffix.encode("utf-8")))
         + suffix
     )
-
-
-def is_url(url: str) -> bool:
-    return urlparse(url).scheme.lower() in {"http", "https"}
 
 
 def safe_display_source(source: str) -> str:
@@ -128,45 +118,6 @@ def safe_diagnostic(message: str) -> str:
         message,
         flags=re.IGNORECASE,
     )
-
-
-def get_url_filename(url: str) -> str:
-    """A single safe filename from the URL path, excluding query and fragment."""
-    name = unquote(urlparse(url).path.rsplit("/", 1)[-1])
-    name = re.sub(r"[^a-zA-Z0-9._-]", "_", name).strip(".")
-    return name or "episode.mp3"
-
-
-def get_title_from_string(url: str) -> str:
-    if is_url(url):
-        return get_url_filename(url).split(".")[0]
-    else:
-        return Path(url).stem
-
-
-def get_cache_source(url: str) -> str:
-    """
-    Return the string that identifies an episode's source for caching: the
-    full URL (including query string) for URLs, the absolute path for files.
-    """
-    if is_url(url):
-        return url
-    return str(Path(url).expanduser().resolve())
-
-
-def get_cache_key(url: str) -> str:
-    """
-    Return the cache directory name for an episode: a readable stem plus a
-    short hash of the full URL or absolute path. Two episodes that share a
-    file name (``.../123/audio.mp3`` and ``.../124/audio.mp3``) or the part
-    before the first dot (``ep1.final.mp3`` and ``ep1.draft.mp3``) get
-    different directories.
-    """
-    stem = _byte_prefix(
-        get_title_from_string(url) or "episode", READABLE_PREFIX_MAX_BYTES
-    )
-    digest = hashlib.sha256(get_cache_source(url).encode("utf-8")).hexdigest()
-    return f"{stem}-{digest[:CACHE_KEY_HASH_LENGTH]}"
 
 
 def download(url: str, target_path: Path) -> None:
@@ -357,21 +308,10 @@ MAX_CHUNK_DURATION = 7200
 MAX_CHUNK_COUNT = 512
 
 
-class Audio:
+class Audio(EpisodePaths):
     def __init__(self, *, base_dir: Path, url: str, title: str | None = None):
+        super().__init__(base_dir=base_dir, url=url, title=title)
         self._probed_durations: dict[tuple[int, ...], float] = {}
-        self.base_dir = base_dir
-        self.url = url
-        self._is_http_url = is_url(url)
-        source_title = get_title_from_string(url) or "episode"
-        self.prefix = _byte_prefix(source_title, READABLE_PREFIX_MAX_BYTES)
-        if title is not None:
-            self.title = title
-        else:
-            self.title = source_title
-        self.cache_key = get_cache_key(url)
-        self.podcast_dir = base_dir / self.cache_key
-        self.episode_chunks_dir = self.podcast_dir / "chunks"
 
     def __repr__(self):
         return self.title
@@ -411,14 +351,6 @@ class Audio:
     @property
     def resampled_episode_path(self):
         return self.episode_chunks_dir / f"{self.prefix}_16khz.mp3"
-
-    def output_path(self, suffix: str) -> Path:
-        """Path of a combined transcript output, e.g. ``output_path(".txt")``."""
-        return self.podcast_dir / f"{self.prefix}{suffix}"
-
-    @property
-    def cache_metadata_path(self) -> Path:
-        return self.podcast_dir / "cache.json"
 
     def ensure_transcript_cache_matches(self, metadata: dict) -> None:
         """

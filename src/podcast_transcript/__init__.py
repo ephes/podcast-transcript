@@ -10,6 +10,7 @@ import importlib
 from importlib.metadata import PackageNotFoundError, version
 import shutil
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -123,16 +124,19 @@ def whisper_cpp_from_settings_and_args(
         prompt=my_settings.transcript_prompt,
         processors=4 if args.processors is None else args.processors,
     )
+    check_whisper_tools(backend.model_path)
+    return backend
+
+
+def check_whisper_tools(model_path: Path) -> None:
     if shutil.which("whisper-cli") is None:
         raise RuntimeError(
             "whisper-cli was not found on PATH. Install whisper.cpp to use --backend whisper-cpp."
         )
-    if backend.model_path.is_symlink() or not backend.model_path.is_file():
+    if model_path.is_symlink() or not model_path.is_file():
         raise RuntimeError(
-            "Expected a regular whisper-cpp model file at "
-            f"{display_path(backend.model_path)}."
+            f"Expected a regular whisper-cpp model file at {display_path(model_path)}."
         )
-    return backend
 
 
 def positive_processors(value: str) -> int:
@@ -166,6 +170,22 @@ def print_output_path(
     console.print(text, soft_wrap=True)
 
 
+def effective_settings(settings: Settings, args: argparse.Namespace) -> Settings:
+    result = copy(settings)
+    result.sources = settings.sources.copy()
+    for flag, key in (
+        ("backend", "TRANSCRIPT_BACKEND"),
+        ("model", "TRANSCRIPT_MODEL_NAME"),
+        ("language", "TRANSCRIPT_LANGUAGE"),
+        ("prompt", "TRANSCRIPT_PROMPT"),
+    ):
+        value = getattr(args, flag)
+        if value is not None:
+            setattr(result, key.lower(), value)
+            result.sources[key] = "flag"
+    return result
+
+
 def transcribe_cli():
     console = Console()
 
@@ -191,10 +211,22 @@ def transcribe_cli():
     parser.add_argument(
         "mp3_url",
         metavar="source",
+        nargs="?",
         type=str,
         help="Local file path or HTTP(S) URL of the audio to transcribe.",
     )
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--show-cache",
+        action="store_true",
+        help="List published transcripts for the source and exit.",
+    )
+    modes.add_argument(
+        "--show-config",
+        action="store_true",
+        help="Show effective settings and check local tools, then exit.",
+    )
+    modes.add_argument(
         "--restore-last-success",
         action="store_true",
         help="Restore the previous complete transcripts locally without transcription.",
@@ -232,6 +264,19 @@ def transcribe_cli():
         console.print(f"[red]Unexpected error during argument parsing: {e}[/red]")
         exit(1)
 
+    if args.show_config and mp3_url is not None:
+        parser.error("--show-config takes no source")
+    if not args.show_config and mp3_url is None:
+        parser.error("a source is required")
+    if args.show_cache or args.show_config:
+        from .inspection import show_cache, show_config
+
+        try:
+            status = show_cache(mp3_url) if args.show_cache else show_config(args)
+        except (RuntimeError, ValueError, OSError):
+            sys.exit("Inspection failed. Check the configuration and cache paths.")
+        sys.exit(status)
+
     from .progress import print_progress, quiet_progress
     from .audio import safe_diagnostic, safe_display_source
     from .single_track import _EPISODE_LOCK_RELEASE_WARNING
@@ -259,13 +304,7 @@ def transcribe_cli():
                 style="blue",
             )
         check_ffmpeg()
-        run_settings = copy(settings)
-        if args.language is not None:
-            run_settings.transcript_language = args.language
-        if args.model is not None:
-            run_settings.transcript_model_name = args.model
-        if args.prompt is not None:
-            run_settings.transcript_prompt = args.prompt
+        run_settings = effective_settings(settings, args)
         if args.processors is not None and backend_name != "whisper-cpp":
             print(
                 "--processors only applies to whisper-cpp and will be ignored.",

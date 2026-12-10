@@ -597,3 +597,91 @@ def test_print_progress_keeps_one_literal_line(message, capsys):
         capsys.readouterr().out
         == (message if message.isprintable() else repr(message)) + "\n"
     )
+
+
+def inspect_cli(*arguments):
+    return subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from podcast_transcript import transcribe_cli; transcribe_cli()",
+            *arguments,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+
+def test_show_cache_reports_fake_publication(episode, monkeypatch, tmp_path):
+    store, _ = episode
+    monkeypatch.setenv("TRANSCRIPT_DIR", str(tmp_path))
+    monkeypatch.setenv("PATH", "")
+    previous = store.podcast_dir / ".previous-transcripts"
+    previous.mkdir()
+    result = inspect_cli("--show-cache", store.url)
+    assert result.returncode == 0, result.stderr
+    for suffix in (".srt", ".dote.json", ".txt", ".webvtt", ".podlove.json"):
+        assert f": {store.output_path(suffix)}\n" in result.stdout
+    assert str(previous) in result.stdout
+    assert "backend: RecordingBackend" in result.stdout
+    assert "model: old" in result.stdout
+    assert "language: en" in result.stdout
+    assert "prompt" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "arguments,status",
+    [
+        (
+            [
+                "--show-cache",
+                "https://example.invalid/audio?token=synthetic-query-token",
+            ],
+            1,
+        ),
+        (["--show-config"], 1),
+        (["--show-cache"], 2),
+        ([], 2),
+        (["--show-config", "--restore-last-success"], 2),
+        (["--show-config", "unwanted.wav"], 2),
+    ],
+)
+def test_inspection_without_store(tmp_path, monkeypatch, arguments, status):
+    monkeypatch.setenv("TRANSCRIPT_DIR", str(tmp_path / "out"))
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PATH", "")
+    result = inspect_cli(*arguments)
+    assert result.returncode == status
+    assert not list(tmp_path.iterdir())
+    assert "synthetic-query-token" not in result.stdout + result.stderr
+    if arguments == ["--show-config"]:
+        assert "ggml-large-v3.bin (default)" in result.stdout
+        assert "ffmpeg" in result.stdout
+
+
+def test_show_config_sources_and_secrets(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text(
+        "TRANSCRIPT_BACKEND=groq\nTRANSCRIPT_LANGUAGE=fr\nTRANSCRIPT_PROMPT=vocabulary\nGROQ_API_KEY=dotenv-secret\n"
+    )
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path))
+    monkeypatch.setenv("TRANSCRIPT_DIR", str(tmp_path / "unused"))
+    monkeypatch.setenv("TRANSCRIPT_LANGUAGE", "de")
+    monkeypatch.setenv("VOXHELM_API_BASE", "https://example.test/?key=query-secret")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for tool in ("ffmpeg", "ffprobe"):
+        (tmp_path / tool).touch(mode=0o700)
+    result = inspect_cli("--show-config", "--prompt", "flag vocabulary")
+    assert result.returncode == 0, result.stderr
+    for line in (
+        "TRANSCRIPT_BACKEND = groq (.env)",
+        "TRANSCRIPT_MODEL_NAME = whisper-large-v3 (default)",
+        "TRANSCRIPT_LANGUAGE = de (environment)",
+        "TRANSCRIPT_PROMPT = flag vocabulary (flag)",
+        "GROQ_API_KEY = set (.env)",
+        "VOXHELM_API_KEY = not set (default)",
+        "Tool preflight: OK",
+    ):
+        assert line in result.stdout.splitlines()
+    assert "secret" not in result.stdout + result.stderr
+    assert not (tmp_path / "unused").exists()

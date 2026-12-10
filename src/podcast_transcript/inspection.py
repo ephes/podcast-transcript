@@ -1,0 +1,109 @@
+"""Read-only CLI inspection of an episode cache or transcription configuration."""
+
+import argparse
+import importlib.util
+import shutil
+import sys
+import httpx
+
+from . import check_whisper_tools, display_path, effective_settings
+from .config import (
+    CONFIGURATION_KEYS,
+    DEFAULT_MODELS,
+    Settings,
+    check_ffmpeg,
+    storage_roots,
+)
+from .episode_paths import EpisodePaths, TRANSCRIPT_OUTPUT_LABELS
+from .json_input import load_control_json
+
+
+def show_cache(source: str) -> int:
+    # Only the two storage roots affect cache lookup. A broken .env must not
+    # prevent an operator from finding an existing publication.
+    _, root = storage_roots()
+    episode = EpisodePaths(base_dir=root, url=source)
+    print(f"Episode directory: {display_path(episode.podcast_dir)}")
+    if episode.podcast_dir.is_symlink():
+        raise RuntimeError("Episode directory is a symlink.")
+    found = False
+    for suffix, label in TRANSCRIPT_OUTPUT_LABELS.items():
+        path = episode.output_path(suffix)
+        if not path.is_symlink() and path.is_file():
+            print(f"{label}: {display_path(path)}")
+            found = True
+    previous = episode.podcast_dir / ".previous-transcripts"
+    print(
+        "Previous transcripts:",
+        display_path(previous)
+        if not previous.is_symlink() and previous.is_dir()
+        else "none",
+    )
+    try:
+        metadata = load_control_json(episode.cache_metadata_path, expected_type=dict)
+    except FileNotFoundError:
+        pass
+    except RuntimeError as error:
+        print(error, file=sys.stderr)
+    else:
+        for name in ("backend", "model", "language"):
+            value = metadata.get(name)
+            print(
+                f"{name}: {display_path(value) if isinstance(value, str) else 'unknown'}"
+            )
+    return 0 if found else 1
+
+
+def show_config(args: argparse.Namespace) -> int:
+    settings = effective_settings(Settings(create_dirs=False), args)
+    backend = settings.transcript_backend
+    if backend not in DEFAULT_MODELS:
+        print("Unsupported TRANSCRIPT_BACKEND.", file=sys.stderr)
+        return 1
+    model = settings.transcript_model_name
+    if model is None or (backend == "voxhelm" and not model):
+        model = DEFAULT_MODELS[backend]
+        settings.sources["TRANSCRIPT_MODEL_NAME"] = "default"
+    keys = [settings.groq_api_key, settings.voxhelm_api_key]
+
+    def show(value: object) -> str:
+        shown = str(value)
+        for key in keys:
+            if key:
+                shown = shown.replace(key, "[redacted]")
+        return display_path(shown)
+
+    for name in sorted(CONFIGURATION_KEYS | {"TRANSCRIPT_HOME", "TRANSCRIPT_DIR"}):
+        value = getattr(settings, name.lower())
+        if name.endswith("_API_KEY"):
+            value = "set" if value else "not set"
+        elif name == "VOXHELM_API_BASE" and value:
+            # Even a misconfigured endpoint may contain credentials or tokens.
+            try:
+                url = httpx.URL(value)
+                if url.userinfo or url.query or url.fragment:
+                    value = "[redacted URL]"
+            except (ValueError, httpx.InvalidURL):
+                value = "[invalid URL]"
+        elif name == "TRANSCRIPT_MODEL_NAME":
+            value = model
+        print(
+            f"{name} = {show(value) if value is not None else 'not set'} ({settings.sources.get(name, 'default')})"
+        )
+    if backend == "whisper-cpp":
+        print(
+            f"processors = {args.processors or 4} ({'flag' if args.processors else 'default'})"
+        )
+    try:
+        check_ffmpeg()
+        if shutil.which("ffprobe") is None:
+            raise RuntimeError("ffprobe was not found on PATH.")
+        if backend == "whisper-cpp":
+            check_whisper_tools(settings.whisper_cpp_models_dir / model)
+        elif backend == "mlx" and importlib.util.find_spec("mlx_whisper") is None:
+            raise RuntimeError("MLX backend dependencies are not installed.")
+    except RuntimeError as error:
+        print(f"Tool preflight: {show(error)}")
+        return 1
+    print("Tool preflight: OK")
+    return 0
