@@ -342,6 +342,17 @@ that refers to the source file exits with an error and preserves the existing fi
 new file is already in place but its directory cannot be synced, the command exits
 with status 3: the export is visible but may not survive a crash.
 
+For a clip cut from 10 to 12 seconds, export subtitles on the clip’s own timeline:
+
+```shell
+dote-export corrected.dote.json --format vtt --clip-ms 10000 12000 clip.vtt
+```
+
+VTT and SRT accept integer milliseconds with `0 <= START < END`. Cues that
+overlap the clip are trimmed and timed from its start. A cue starting at END
+is omitted. Rounded zero-duration cues keep their usual one-millisecond display
+within the clip. SRT numbers the exported cues from 1.
+
 ## Detailed Steps
 
 The transcription process involves the following steps:

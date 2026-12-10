@@ -149,3 +149,77 @@ def test_export_refuses_case_alias_on_case_insensitive_volume(tmp_path, source, 
     assert result.returncode == 1
     assert "distinct from the source" in result.stderr
     assert source.read_bytes() == original
+
+
+@pytest.fixture
+def clip_source(source):
+    rows = [
+        ("08,000", "10,000", "Before"),
+        ("09,000", "11,000", "Left"),
+        ("11,100", "11,200", " "),
+        ("11,500", "13,000", "Right"),
+        ("11,999", "11,999", "Rounded"),
+        ("12,000", "12,000", "At end"),
+        ("12,000", "13,000", "After"),
+    ]
+    lines = [
+        {"startTime": f"00:00:{start}", "endTime": f"00:00:{end}", "text": text}
+        for start, end, text in rows
+    ]
+    source.write_text(json.dumps({"lines": lines}))
+    return source
+
+
+@pytest.mark.parametrize(
+    "fmt, expected",
+    [
+        (
+            "vtt",
+            "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nLeft\n\n"
+            "00:00:01.500 --> 00:00:02.000\nRight\n\n"
+            "00:00:01.999 --> 00:00:02.000\nRounded\n",
+        ),
+        (
+            "srt",
+            "1\n00:00:00,000 --> 00:00:01,000\nLeft\n\n"
+            "2\n00:00:01,500 --> 00:00:02,000\nRight\n\n"
+            "3\n00:00:01,999 --> 00:00:02,000\nRounded\n",
+        ),
+    ],
+)
+def test_clip_subtitles(tmp_path, clip_source, export, fmt, expected):
+    target = tmp_path / "out"
+    result = export(clip_source, "--format", fmt, "--clip-ms", "10000", "12000", target)
+    assert result.returncode == 0, result.stderr
+    assert target.read_text() == expected
+
+
+@pytest.mark.parametrize(
+    "fmt, bounds",
+    [
+        ("vtt", ["-1", "2"]),
+        ("srt", ["1", "1"]),
+        ("srt", ["3", "2"]),
+        ("vtt", ["1.5", "2"]),
+        ("vtt", ["1"]),
+        ("txt", ["0", "1"]),
+        ("podlove", ["0", "1"]),
+    ],
+)
+def test_invalid_clip_preserves_destination(tmp_path, clip_source, export, fmt, bounds):
+    target = tmp_path / "out"
+    target.write_bytes(b"previous")
+    result = export(clip_source, "--format", fmt, target, "--clip-ms", *bounds)
+    assert result.returncode == 2
+    assert "--clip-ms" in result.stderr
+    assert target.read_bytes() == b"previous"
+
+
+@pytest.mark.parametrize("fmt, expected", [("vtt", "WEBVTT\n"), ("srt", "")])
+def test_clip_without_cues_writes_an_empty_export(
+    tmp_path, clip_source, export, fmt, expected
+):
+    target = tmp_path / "out"
+    result = export(clip_source, "--format", fmt, "--clip-ms", "20000", "30000", target)
+    assert result.returncode == 0, result.stderr
+    assert target.read_text() == expected
