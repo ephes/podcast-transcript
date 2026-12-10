@@ -1646,6 +1646,7 @@ def test_webvtt_replaces_nul_in_cue_text(tmp_path, text, expected):
 
 @pytest.mark.parametrize("quiet", [False, True])
 def test_cli_transcribes_literal_local_path(tmp_path, monkeypatch, capsys, quiet):
+    import os
     import sys
     import wave
 
@@ -1658,7 +1659,7 @@ def test_cli_transcribes_literal_local_path(tmp_path, monkeypatch, capsys, quiet
         wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
         wav.writeframes(bytes(32000))
 
-    cache = tmp_path / "[bold]cache :smile:"
+    cache = tmp_path / "[bold]cache[/bold]"
     monkeypatch.setattr(settings, "transcript_dir", cache)
     backend = RecordingBackend("test", "synthetic transcript")
     monkeypatch.setattr(podcast_transcript, "groq_from_settings", lambda _: backend)
@@ -1680,4 +1681,4 @@ def test_cli_transcribes_literal_local_path(tmp_path, monkeypatch, capsys, quiet
         )
     else:
         assert f"Starting transcription for: {source}\n" in output
-        assert f"Resampling {cache}/" in output
+        assert f"Resampling {cache}{os.sep}" in output
