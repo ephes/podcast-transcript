@@ -778,12 +778,17 @@ def test_replacement_requires_srt_in_the_new_generation(episode, monkeypatch):
     assert not list(store.podcast_dir.glob(".replacement-*"))
 
 
-def test_oversized_settings_are_refused_before_replacing_transcripts(episode):
+def test_oversized_settings_are_refused_before_audio_preparation(episode, monkeypatch):
     store, previous = episode
     backend = RecordingBackend("old", "unused")
     backend.prompt = "\U0001f600" * 5500
+    prepare = audio.Audio.prepare_audio_for_transcription
 
-    with pytest.raises(RuntimeError, match="cache.json size limit"):
+    def unavailable(self):
+        raise AssertionError("Preparation can discard transcripts of a changed source")
+
+    monkeypatch.setattr(audio.Audio, "prepare_audio_for_transcription", unavailable)
+    with pytest.raises(RuntimeError, match="Previous transcripts were preserved"):
         single_track.transcribe(store.url, backend)
 
     assert backend.calls == []
@@ -791,6 +796,26 @@ def test_oversized_settings_are_refused_before_replacing_transcripts(episode):
         (store.podcast_dir / path).read_bytes() == data
         for path, data in previous.items()
     )
+    monkeypatch.setattr(audio.Audio, "prepare_audio_for_transcription", prepare)
     unchanged = RecordingBackend("old", "unused")
     single_track.transcribe(store.url, unchanged)
     assert unchanged.calls == []
+
+
+def test_chunk_digests_beyond_cache_limit_are_refused_before_writing(
+    episode, monkeypatch
+):
+    store, previous = episode
+    backend = RecordingBackend("new", "unused")
+    settings = single_track._backend_settings_metadata(backend)
+    limit = len(json.dumps(settings, sort_keys=True).encode()) + 10
+    monkeypatch.setattr(single_track, "CONTROL_MAX_BYTES", limit)
+
+    with pytest.raises(RuntimeError, match="No new transcript was written"):
+        single_track.transcribe(store.url, backend)
+
+    assert backend.calls == []
+    assert all(
+        (store.podcast_dir / path).read_bytes() == data
+        for path, data in previous.items()
+    )

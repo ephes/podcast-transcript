@@ -12,7 +12,7 @@ Unreleased
 
 - Export transcripts as SRT (`.srt`) next to DOTe, Podlove, WebVTT and plaintext. Existing episode caches get the SRT file on the next run with the same settings without transcribing again, and `--restore-last-success` also restores backups made before SRT existed and publishes a generated SRT file.
 
-- Use `--prompt` to override `TRANSCRIPT_PROMPT` for one transcription. The prompt is part of the transcript cache identity, so a different prompt transcribes the episode again. Settings whose `cache.json` would exceed the 64 KiB control-file limit are refused before any transcript is replaced, instead of leaving a cache the next run rejects.
+- Use `--prompt` to override `TRANSCRIPT_PROMPT` for one transcription. The prompt is part of the transcript cache identity, so a different prompt transcribes the episode again. Settings whose `cache.json` would exceed the 64 KiB control-file limit are refused before the audio is prepared or any transcript is written, instead of leaving a cache the next run rejects.
 
 ### Fixes
 

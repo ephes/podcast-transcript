@@ -180,18 +180,31 @@ def _directory_model_identity(path: Path, info: os.stat_result) -> str:
         os.close(root)
 
 
+def _backend_settings_metadata(backend: TranscriptionBackend) -> dict:
+    """The configured settings part of the cache metadata, without hashing."""
+    return {
+        "backend": type(backend).__name__,
+        "model": getattr(backend, "model_name", None),
+        "language": getattr(backend, "language", None),
+        "prompt": getattr(backend, "prompt", None),
+    }
+
+
+def _check_cache_metadata_size(metadata: dict, consequence: str) -> None:
+    if len(json.dumps(metadata, sort_keys=True).encode("utf-8")) > CONTROL_MAX_BYTES:
+        raise RuntimeError(
+            "Transcription settings exceed the cache.json size limit; shorten the "
+            f"prompt, model or language. {consequence}"
+        )
+
+
 def backend_cache_metadata(backend: TranscriptionBackend) -> dict:
     """
     Settings that change what a backend transcribes. They are stored in the
     episode's ``cache.json``; different settings require a new transcript
     generation. Secrets such as API keys are never included.
     """
-    metadata = {
-        "backend": type(backend).__name__,
-        "model": getattr(backend, "model_name", None),
-        "language": getattr(backend, "language", None),
-        "prompt": getattr(backend, "prompt", None),
-    }
+    metadata = _backend_settings_metadata(backend)
     if isinstance(backend, (WhisperCpp, MLX)):
         model_path = (
             backend.model_path
@@ -923,6 +936,11 @@ def _current_generation_readable(audio: Audio) -> bool:
 
 def _transcribe_locked(audio: Audio, backend: TranscriptionBackend) -> dict[str, Path]:
     audio.validate_control_files()
+    # Refuse oversized settings before preparation, which discards transcripts
+    # of a changed source.
+    _check_cache_metadata_size(
+        _backend_settings_metadata(backend), "Previous transcripts were preserved."
+    )
     _remove_abandoned_staging(audio)
     audio_chunks = audio.prepare_audio_for_transcription()
     # Probe before transcription or invalidating outputs, so malformed audio
@@ -944,11 +962,8 @@ def _transcribe_locked(audio: Audio, backend: TranscriptionBackend) -> dict[str,
             "Restore the prepared audio or move the episode cache aside and retry."
         )
     metadata["chunk_sha256"] = provenance
-    if len(json.dumps(metadata, sort_keys=True).encode("utf-8")) > CONTROL_MAX_BYTES:
-        raise RuntimeError(
-            "Transcription settings exceed the cache.json size limit; shorten the "
-            "prompt, model or language. Previous transcripts were preserved."
-        )
+    # The per-chunk digests are known only after preparation.
+    _check_cache_metadata_size(metadata, "No new transcript was written.")
 
     def validate_audio(name: str | None) -> None:
         chunks = [chunk for chunk in audio_chunks if name is None or chunk.name == name]
