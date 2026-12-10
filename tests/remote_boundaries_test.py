@@ -195,6 +195,9 @@ def test_source_diagnostics_keep_original_request_private(
         return httpx.Response(200, content=b"audio")
 
     transport(monkeypatch, handler)
+    monkeypatch.setattr(
+        podcast_transcript, "whisper_cpp_from_settings_and_args", lambda *_: None
+    )
     monkeypatch.setattr(sys, "argv", ["transcribe", PRIVATE_URL])
 
     def run(source, backend):

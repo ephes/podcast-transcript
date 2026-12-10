@@ -166,14 +166,6 @@ class Settings:
         # Read environment variables
         self.read_env_vars()
 
-        # Check if ffmpeg is installed
-        if shutil.which("ffmpeg") is None:
-            self.console.print(
-                "Error: ffmpeg is not installed or not found in PATH. Please install ffmpeg and ensure it's in your system's PATH.",
-                style="bold red",
-            )
-            exit(1)
-
     def read_env_file(self, env_file: Path):
         """
         Read the variables from .env file and set the attributes accordingly.
@@ -279,6 +271,13 @@ class Settings:
     @property
     def whisper_cpp_models_dir(self) -> Path:
         return self.transcript_home / "whisper-cpp-models"
+
+
+def check_ffmpeg() -> None:
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError(
+            "ffmpeg is not installed or not found in PATH. Install ffmpeg to transcribe audio."
+        )
 
 
 settings = Settings()

@@ -1,19 +1,76 @@
+from __future__ import annotations
+
 import argparse
 import importlib.util
 from rich.console import Console
 from rich.text import Text
 
-from .single_track import (
-    _EPISODE_LOCK_RELEASE_WARNING,
-    transcribe,
-    restore_last_success,
-)
-from .config import settings, Settings
-from . import backends
-from .audio import safe_display_source, safe_diagnostic
+from copy import copy
+import importlib
+from importlib.metadata import PackageNotFoundError, version
+import shutil
+import sys
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from . import backends
+    from .config import Settings
+
+
+def __getattr__(name: str):
+    # Keep package-level imports available without loading the transcription
+    # modules (and their shared settings) while argparse handles early exits.
+    if name in {"settings", "Settings"}:
+        from . import config
+
+        return getattr(config, name)
+    if name in {"transcribe", "restore_last_success"}:
+        from . import single_track
+
+        return getattr(single_track, name)
+    if name in {"safe_display_source", "safe_diagnostic"}:
+        from . import audio
+
+        return getattr(audio, name)
+    # Submodules such as ``backends`` stay reachable as package attributes.
+    # Only plain identifiers name a direct submodule; dotted or private names
+    # must not import anything.
+    if (
+        name.isidentifier()
+        and not name.startswith("_")
+        and importlib.util.find_spec(f"{__name__}.{name}")
+    ):
+        return importlib.import_module(f".{name}", __name__)
+    raise AttributeError(name)
+
+
+class PackageVersionAction(argparse.Action):
+    """Print the installed package version, looked up only when requested."""
+
+    def __init__(self, option_strings, dest=argparse.SUPPRESS, **kwargs):
+        kwargs.setdefault("help", "show the installed version and exit")
+        super().__init__(
+            option_strings, dest, nargs=0, default=argparse.SUPPRESS, **kwargs
+        )
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        try:
+            installed = version("podcast-transcript")
+        except PackageNotFoundError:
+            installed = "unknown (package metadata not found)"
+        sys.stdout.write(f"{parser.prog} {installed}\n")
+        parser.exit()
+
+
+def display_path(path: object) -> str:
+    """Show a path on one line, as a string literal when it is not printable."""
+    shown = str(path)
+    return shown if shown.isprintable() else repr(shown)
 
 
 def groq_from_settings(my_settings: Settings) -> backends.Groq:
+    from . import backends
+
     # Only the Groq backend needs this key, so it is checked here instead of
     # at startup, before any network request.
     if not my_settings.groq_api_key:
@@ -30,6 +87,8 @@ def groq_from_settings(my_settings: Settings) -> backends.Groq:
 
 
 def mlx_from_settings(my_settings: Settings) -> backends.MLX:
+    from . import backends
+
     return backends.MLX(
         model_name=my_settings.transcript_model_name,
         language=my_settings.transcript_language,
@@ -38,6 +97,8 @@ def mlx_from_settings(my_settings: Settings) -> backends.MLX:
 
 
 def voxhelm_from_settings(my_settings: Settings) -> backends.Voxhelm:
+    from . import backends
+
     if not my_settings.voxhelm_api_base:
         raise ValueError("VOXHELM_API_BASE is not set.")
     if not my_settings.voxhelm_api_key:
@@ -54,12 +115,24 @@ def voxhelm_from_settings(my_settings: Settings) -> backends.Voxhelm:
 def whisper_cpp_from_settings_and_args(
     my_settings: Settings, args: argparse.Namespace
 ) -> backends.WhisperCpp:
-    return backends.WhisperCpp(
+    from . import backends
+
+    backend = backends.WhisperCpp(
         model_name=my_settings.transcript_model_name,
         language=my_settings.transcript_language,
         prompt=my_settings.transcript_prompt,
         processors=args.processors,
     )
+    if shutil.which("whisper-cli") is None:
+        raise RuntimeError(
+            "whisper-cli was not found on PATH. Install whisper.cpp to use --backend whisper-cpp."
+        )
+    if backend.model_path.is_symlink() or not backend.model_path.is_file():
+        raise RuntimeError(
+            "Expected a regular whisper-cpp model file at "
+            f"{display_path(backend.model_path)}."
+        )
+    return backend
 
 
 def positive_processors(value: str) -> int:
@@ -86,13 +159,10 @@ def print_output_path(
     shown on one line as they are (tabs, line breaks, escape sequences,
     undecodable bytes) is printed as a Python string literal instead.
     """
-    shown = str(path)
-    if not shown.isprintable():
-        shown = repr(shown)
     text = Text()
     text.append(label, style=label_style)
     text.append(" ")
-    text.append(shown)
+    text.append(display_path(path))
     console.print(text, soft_wrap=True)
 
 
@@ -104,6 +174,16 @@ def transcribe_cli():
         description="Transcribe audio from a local file path or an HTTP(S) URL."
     )
 
+    parser.add_argument(
+        "--version",
+        action=PackageVersionAction,
+    )
+    parser.add_argument(
+        "--language", help="Transcription language (overrides TRANSCRIPT_LANGUAGE)."
+    )
+    parser.add_argument(
+        "--model", help="Backend model (overrides TRANSCRIPT_MODEL_NAME)."
+    )
     parser.add_argument(
         "mp3_url",
         metavar="source",
@@ -146,6 +226,11 @@ def transcribe_cli():
         console.print(f"[red]Unexpected error during argument parsing: {e}[/red]")
         exit(1)
 
+    from .audio import safe_diagnostic, safe_display_source
+    from .single_track import _EPISODE_LOCK_RELEASE_WARNING
+    from .config import check_ffmpeg
+    from . import restore_last_success, settings, transcribe
+
     # Start transcription process
     try:
         if args.restore_last_success:
@@ -159,6 +244,12 @@ def transcribe_cli():
             style="blue",
             markup=False,
         )
+        check_ffmpeg()
+        run_settings = copy(settings)
+        if args.language is not None:
+            run_settings.transcript_language = args.language
+        if args.model is not None:
+            run_settings.transcript_model_name = args.model
         if args.backend == "mlx":
             if importlib.util.find_spec("mlx_whisper") is None:
                 console.print(
@@ -180,13 +271,13 @@ def transcribe_cli():
                 )
                 console.print("Note: MLX runs on macOS on Apple Silicon.", style="dim")
                 exit(1)
-            backend = mlx_from_settings(settings)
+            backend = mlx_from_settings(run_settings)
         elif args.backend == "voxhelm":
-            backend = voxhelm_from_settings(settings)
+            backend = voxhelm_from_settings(run_settings)
         elif args.backend == "groq":
-            backend = groq_from_settings(settings)
+            backend = groq_from_settings(run_settings)
         elif args.backend == "whisper-cpp":
-            backend = whisper_cpp_from_settings_and_args(settings, args)
+            backend = whisper_cpp_from_settings_and_args(run_settings, args)
         else:
             console.print("[red]Invalid service argument.[/red]")
             exit(1)
@@ -202,6 +293,8 @@ def transcribe_cli():
             f"Error during transcription: {safe_diagnostic(str(e))}",
             style="red",
             markup=False,
+            emoji=False,
+            soft_wrap=True,
         )
         if _EPISODE_LOCK_RELEASE_WARNING in getattr(e, "__notes__", ()):
             console.print(_EPISODE_LOCK_RELEASE_WARNING, style="yellow", markup=False)

@@ -1,5 +1,6 @@
 """Exercise the installed entry point without starting media or inference."""
 
+from importlib.metadata import version
 import os
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ import pytest
 @pytest.mark.parametrize(
     "arguments, code, text",
     [
+        (["--version"], 0, version("podcast-transcript")),
         (["--help"], 0, "--backend"),
         (["--processors", "0", "synthetic.mp3"], 2, "positive integer"),
     ],
@@ -22,6 +24,7 @@ def test_installed_cli(tmp_path, arguments, code, text):
         for key, value in os.environ.items()
         if not key.startswith(("TRANSCRIPT_", "GROQ_", "VOXHELM_"))
     }
+    environment["PATH"] = str(tmp_path)
     environment["TRANSCRIPT_HOME"] = str(tmp_path / "home")
     environment["TRANSCRIPT_DIR"] = str(tmp_path / "cache")
     result = subprocess.run(
@@ -33,4 +36,5 @@ def test_installed_cli(tmp_path, arguments, code, text):
     )
     assert result.returncode == code
     assert text in result.stdout + result.stderr
-    assert not list((tmp_path / "cache").iterdir())
+    assert not (tmp_path / "home").exists()
+    assert not (tmp_path / "cache").exists()

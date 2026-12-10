@@ -36,9 +36,10 @@ A simple command-line tool to generate transcripts for podcast episodes or other
 
 - Python >=3.11
   - MLX backend (via `mlx-whisper`) requires macOS on Apple Silicon and a Python version supported by the `mlx-whisper` / `torch` wheels.
-- [ffmpeg](https://ffmpeg.org/) installed and available in your system’s PATH.
-- For the default `whisper-cpp` backend: `whisper-cli` on PATH and a model in
-  `TRANSCRIPT_HOME/whisper-cpp-models` (see [Configuration](#configuration)).
+- [ffmpeg](https://ffmpeg.org/) installed and available in your system’s PATH for transcription.
+  `--help`, `--version` and `--restore-last-success` work without it.
+- For the default `whisper-cpp` backend: `whisper-cli` on PATH and a model file, by name in
+  `TRANSCRIPT_HOME/whisper-cpp-models` or as an absolute path (see [Configuration](#configuration)).
 - Local `whisper-cpp` and MLX backends need no API credentials. Only `--backend groq` requires
   a [Groq API key](https://groq.com/); `--backend voxhelm` requires a Voxhelm API base and key.
 
@@ -243,8 +244,17 @@ MP3, AAC, WAV and FLAC input are supported. The default backend is local `whispe
 ```shell
 transcribe <audio_source>
 transcribe "/path/to/local audio.wav"
+transcribe --language de --model ggml-large-v3.bin episode.mp3
 transcribe --help
+transcribe --version
 ```
+
+`--help` and `--version` work without media tools and leave the transcript directories untouched.
+For transcription, `--language` and `--model` override the corresponding environment and
+`.env` settings for this invocation. The selected model and language identify the transcript cache.
+Before accessing the source, the default backend checks for `whisper-cli` on PATH and a regular
+model file. Relative model paths resolve from `TRANSCRIPT_HOME/whisper-cpp-models/`;
+an absolute path selects the file directly. Local restore needs no media tools.
 
 `--processors` accepts a positive integer (1 or greater, default 4), with no upper cap.
 Invalid values fail at argument parsing before backend construction or audio preparation.

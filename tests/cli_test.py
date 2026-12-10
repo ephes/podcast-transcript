@@ -10,6 +10,22 @@ from podcast_transcript import groq_from_settings, voxhelm_from_settings
 from podcast_transcript.config import Settings
 
 
+@pytest.fixture
+def whisper_files(tmp_path, monkeypatch):
+    from podcast_transcript import settings
+
+    monkeypatch.setattr(settings, "transcript_home", tmp_path)
+    install_whisper_files(settings, tmp_path, monkeypatch)
+
+
+def install_whisper_files(settings, tmp_path, monkeypatch, model="ggml-large-v3.bin"):
+    executable = tmp_path / "whisper-cli"
+    executable.touch(mode=0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    settings.whisper_cpp_models_dir.mkdir(exist_ok=True)
+    (settings.whisper_cpp_models_dir / model).write_bytes(b"synthetic model")
+
+
 def test_cli_mlx_missing_deps_shows_actionable_message(monkeypatch, capsys):
     monkeypatch.setattr(importlib.util, "find_spec", lambda _: None)
     monkeypatch.setattr(
@@ -75,12 +91,13 @@ def test_cli_groq_without_key_fails_before_transcription(tmp_path, monkeypatch, 
 
 
 def test_cli_help_does_not_warn_about_groq_key(tmp_path):
-    # Settings are built at import time, so check a fresh interpreter.
+    # Exercise package import and argument parsing in a fresh interpreter.
     environment = {
         key: value
         for key, value in os.environ.items()
         if not key.startswith(("TRANSCRIPT_", "GROQ_", "VOXHELM_"))
     }
+    environment["PATH"] = str(tmp_path)
     environment["TRANSCRIPT_HOME"] = str(tmp_path / "home")
     environment["TRANSCRIPT_DIR"] = str(tmp_path / "out")
     result = subprocess.run(
@@ -97,6 +114,8 @@ def test_cli_help_does_not_warn_about_groq_key(tmp_path):
     )
 
     assert result.returncode == 0
+    assert not (tmp_path / "home").exists()
+    assert not (tmp_path / "out").exists()
     assert "--backend" in result.stdout
     assert "GROQ_API_KEY" not in result.stdout + result.stderr
     assert "warning" not in (result.stdout + result.stderr).lower()
@@ -148,8 +167,8 @@ def test_cli_successful_backend_dispatch(
     for key in ("TRANSCRIPT_MODEL_NAME", "TRANSCRIPT_LANGUAGE", "TRANSCRIPT_PROMPT"):
         monkeypatch.delenv(key, raising=False)
     if custom:
-        monkeypatch.setenv("TRANSCRIPT_MODEL_NAME", "whisper-large-v3-turbo")
-        monkeypatch.setenv("TRANSCRIPT_LANGUAGE", "de")
+        monkeypatch.setenv("TRANSCRIPT_MODEL_NAME", "env-model")
+        monkeypatch.setenv("TRANSCRIPT_LANGUAGE", "fr")
         monkeypatch.setenv("TRANSCRIPT_PROMPT", "Synthetic vocabulary")
     settings = Settings()
     monkeypatch.setattr(podcast_transcript, "settings", settings)
@@ -162,7 +181,16 @@ def test_cli_successful_backend_dispatch(
     if backend_name is not None:
         args.extend(["--backend", backend_name])
     if custom:
-        args.extend(["--processors", "7"])
+        args.extend(
+            [
+                "--processors",
+                "7",
+                "--model",
+                "whisper-large-v3-turbo",
+                "--language",
+                "de",
+            ]
+        )
     monkeypatch.setattr(sys, "argv", args)
     selected = backend_name or "whisper-cpp"
     expected_types = {
@@ -177,6 +205,13 @@ def test_cli_successful_backend_dispatch(
         "mlx": "mlx-community/whisper-large-v3-mlx",
         "voxhelm": "gpt-4o-mini-transcribe",
     }
+    if selected == "whisper-cpp":
+        install_whisper_files(
+            settings,
+            tmp_path,
+            monkeypatch,
+            "whisper-large-v3-turbo" if custom else default_models[selected],
+        )
     paths = {
         name: tmp_path / filename
         for name, filename in [
@@ -196,6 +231,11 @@ def test_cli_successful_backend_dispatch(
             "whisper-large-v3-turbo" if custom else default_models[selected]
         )
         assert backend.language == ("de" if custom else "en")
+        from podcast_transcript.single_track import backend_cache_metadata
+
+        metadata = backend_cache_metadata(backend)
+        assert metadata["language"] == ("de" if custom else "en")
+        assert metadata["model"] == backend.model_name
         assert backend.prompt == (
             "Synthetic vocabulary" if custom else "podcast-transcript"
         )
@@ -222,6 +262,7 @@ def test_cli_successful_backend_dispatch(
     with pytest.raises(SystemExit) as error:
         podcast_transcript.transcribe_cli()
     assert error.value.code == 0
+    assert settings.transcript_language == ("fr" if custom else "en")
     assert calls == [str(source)]
     output = capsys.readouterr().out
     assert "Transcription complete!" in output
@@ -232,7 +273,7 @@ def test_cli_successful_backend_dispatch(
         assert "".join(str(path).split()) in "".join(output.split())
 
 
-def test_cli_pipeline_failure_exits_one(monkeypatch, capsys):
+def test_cli_pipeline_failure_exits_one(whisper_files, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["transcribe", "synthetic.wav"])
     calls = []
 
@@ -290,7 +331,7 @@ def test_whisper_constructor_requires_positive_integer(value):
 
 @pytest.mark.parametrize("args,expected", [([], 4), (["--processors", "1"], 1)])
 def test_processor_count_reaches_whisper_argv(
-    mocker, monkeypatch, tmp_path, args, expected
+    whisper_files, mocker, monkeypatch, tmp_path, args, expected
 ):
     from podcast_transcript import backends
 
@@ -334,7 +375,9 @@ def _literal_output_paths(tmp_path):
     return paths
 
 
-def test_cli_success_prints_literal_output_paths(tmp_path, monkeypatch, capsys):
+def test_cli_success_prints_literal_output_paths(
+    whisper_files, tmp_path, monkeypatch, capsys
+):
     paths = _literal_output_paths(tmp_path)
     source = tmp_path / "local audio.wav"
     source.write_bytes(b"synthetic source")
@@ -374,7 +417,9 @@ def test_cli_restore_prints_literal_output_paths(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize(
     "dirname", ["tab\there", "line\nbreak", "carriage\rreturn", "esc\x1b[31mred"]
 )
-def test_cli_escapes_unprintable_output_paths(tmp_path, monkeypatch, capsys, dirname):
+def test_cli_escapes_unprintable_output_paths(
+    whisper_files, tmp_path, monkeypatch, capsys, dirname
+):
     path = tmp_path / dirname / "episode.txt"
     monkeypatch.setattr(sys, "argv", ["transcribe", "synthetic.wav"])
     monkeypatch.setattr(
@@ -403,3 +448,86 @@ def test_output_path_style_ends_with_label():
     label_end = output.index("saved to:") + len("saved to:")
     reset = output.index("\x1b[0m", label_end)
     assert output[reset:] == "\x1b[0m /out/[bold]x.json\n"
+
+
+@pytest.mark.parametrize("missing", ["ffmpeg", "whisper-cli", "model"])
+def test_cli_preflight_stops_before_source_access(
+    tmp_path, monkeypatch, capsys, missing
+):
+    from podcast_transcript import settings
+
+    monkeypatch.setattr(settings, "transcript_home", tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for command in {"ffmpeg", "whisper-cli"} - {missing}:
+        (tmp_path / command).touch(mode=0o700)
+    monkeypatch.setattr(
+        podcast_transcript, "transcribe", lambda *_: pytest.fail("pipeline started")
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["transcribe", "--model", "selected.bin", "https://example.test/a.mp3"],
+    )
+    with pytest.raises(SystemExit) as result:
+        podcast_transcript.transcribe_cli()
+    assert result.value.code == 1
+    expected = (
+        str(settings.whisper_cpp_models_dir / "selected.bin")
+        if missing == "model"
+        else missing
+    )
+    assert expected in capsys.readouterr().out
+
+
+def test_cli_version_without_package_metadata(monkeypatch, capsys):
+    def missing(_name):
+        raise podcast_transcript.PackageNotFoundError("podcast-transcript")
+
+    monkeypatch.setattr(podcast_transcript, "version", missing)
+    monkeypatch.setattr(sys, "argv", ["transcribe", "--version"])
+    with pytest.raises(SystemExit) as result:
+        podcast_transcript.transcribe_cli()
+    assert result.value.code == 0
+    assert "unknown" in capsys.readouterr().out
+
+
+def test_package_exposes_backends_lazily():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import podcast_transcript, sys; "
+            "assert 'podcast_transcript.backends' not in sys.modules; "
+            "assert getattr(podcast_transcript, 'config.missing', None) is None; "
+            "assert 'podcast_transcript.config' not in sys.modules; "
+            "print(podcast_transcript.backends.WhisperCpp.__name__)",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "WhisperCpp"
+
+
+def test_cli_model_preflight_shows_unprintable_path_literally(
+    tmp_path, monkeypatch, capsys
+):
+    from podcast_transcript import settings
+
+    monkeypatch.setattr(settings, "transcript_home", tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for command in ("ffmpeg", "whisper-cli"):
+        (tmp_path / command).touch(mode=0o700)
+    monkeypatch.setattr(
+        podcast_transcript, "transcribe", lambda *_: pytest.fail("pipeline started")
+    )
+    model = ":smile:\nmodel.bin"
+    monkeypatch.setattr(
+        sys, "argv", ["transcribe", "--model", model, "https://example.test/a.mp3"]
+    )
+    with pytest.raises(SystemExit) as result:
+        podcast_transcript.transcribe_cli()
+    assert result.value.code == 1
+    output = capsys.readouterr().out
+    assert repr(str(settings.whisper_cpp_models_dir / model)) in output

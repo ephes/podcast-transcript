@@ -77,6 +77,9 @@ def test_remote_errors_and_cli_do_not_echo_private_detail(
     with pytest.raises(RuntimeError) as error:
         backend.transcribe(chunk, output)
     detail = "".join(traceback.format_exception(error.value))
+    monkeypatch.setattr(
+        podcast_transcript, "whisper_cpp_from_settings_and_args", lambda *_: None
+    )
     monkeypatch.setattr(sys, "argv", ["transcribe", str(chunk)])
     monkeypatch.setattr(
         podcast_transcript,
