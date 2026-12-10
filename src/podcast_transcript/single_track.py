@@ -16,7 +16,7 @@ from time import monotonic
 from typing import NamedTuple
 
 from filelock import FileLock, SoftFileLock, Timeout
-from rich import print as rprint
+from .progress import print_progress
 
 from .audio import (
     Audio,
@@ -231,7 +231,7 @@ def audio_chunks_to_text(
 ) -> list[Path]:
     """Convert the audio chunks to text. Only convert if the transcript does not exist yet."""
     file_names = " ".join([chunk.name for chunk in audio_chunks])
-    rprint(f"Converting {file_names} to text")
+    print_progress(f"Converting {file_names} to text")
 
     raw_transcripts = []
     for chunk in audio_chunks:
@@ -309,7 +309,7 @@ def _prepare_dote_chunks(
                 del dote
                 continue
             del dote
-        rprint(f"Converting {chunk.name} to DOTe format")
+        print_progress(f"Converting {chunk.name} to DOTe format")
         dote_transcript = whisper_to_dote(whisper_transcript["segments"])
         payload = json.dumps(dote_transcript).encode("utf-8")
         durable_unlink(receipt_path)
@@ -373,11 +373,11 @@ def combine_dote_chunks(
         except RuntimeError as exc:
             raise ValueError(str(exc)) from None
         load_dote(source_dote_file, snapshot=snapshot, max_lines=COMBINED_MAX_LINES)
-        rprint(f"Copying {source_dote_file} to {output_path}")
+        print_progress(f"Copying {source_dote_file} to {output_path}")
         write_bytes_atomic(output_path, snapshot)
         return None
 
-    rprint(f"Combining {len(dote_chunks)} DOTe chunks into {output_path}")
+    print_progress(f"Combining {len(dote_chunks)} DOTe chunks into {output_path}")
 
     combined_lines: list[dict] = []
     size = _json_size({"lines": []})

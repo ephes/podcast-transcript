@@ -586,3 +586,14 @@ def test_cli_prompt_changes_backend_prompt_and_cache_identity(
 
     cached = run("--prompt", "Wagtail, Django")
     assert cached.calls == []
+
+
+@pytest.mark.parametrize("message", ["Mix [/] [bold]x[/bold].wav :smile:" * 5, "a\nb"])
+def test_print_progress_keeps_one_literal_line(message, capsys):
+    from podcast_transcript.progress import print_progress
+
+    print_progress(message)
+    assert (
+        capsys.readouterr().out
+        == (message if message.isprintable() else repr(message)) + "\n"
+    )

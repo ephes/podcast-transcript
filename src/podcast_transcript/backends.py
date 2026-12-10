@@ -24,7 +24,7 @@ from typing import Protocol, runtime_checkable
 
 import httpx
 
-from rich import print as rprint
+from .progress import print_progress
 
 from .config import private_mkdir, settings
 from .input_admission import file_generation
@@ -263,10 +263,10 @@ class Groq:
         groq client to get the response in verbose JSON format. The groq client
         only provides the transcript text.
         """
-        rprint("audio chunk to text: ", audio_file)
+        print_progress(f"audio chunk to text: {audio_file}")
         with audio_file.open("rb") as f:
             audio_content = f.read()
-        rprint("audio content size: ", len(audio_content))
+        print_progress(f"audio content size: {len(audio_content)}")
         url = "https://api.groq.com/openai/v1/audio/transcriptions"
         headers = {"Authorization": f"Bearer {self.api_key}"}
         upload_file = io.BytesIO(audio_content)
@@ -320,7 +320,7 @@ class Groq:
                             "Groq rate limit (status 429) hit without a usable wait within TRANSCRIPT_HTTP_READ_TIMEOUT; retry later."
                         ) from None
                     wait_budget -= delay
-                    rprint(
+                    print_progress(
                         f"Groq rate limit: waiting {delay:g} seconds before retrying."
                     )
                     self.sleep_until(time.monotonic() + delay)
@@ -464,7 +464,7 @@ class Voxhelm:
         )
 
     def transcribe(self, audio_file: Path, transcript_path: Path) -> None:
-        rprint("audio chunk to text: ", audio_file)
+        print_progress(f"audio chunk to text: {audio_file}")
         headers = {"Authorization": f"Bearer {self.api_key}"}
         data = {
             "model": self.model_name,
@@ -582,7 +582,7 @@ class WhisperCpp:
             input_path (Path): Path to the input audio file
             output_path (Path): Path where the output WAV file will be saved
         """
-        rprint(f"Converting {input_path} to WAV format at {output_path}")
+        print_progress(f"Converting {input_path} to WAV format at {output_path}")
         with atomic_output(output_path) as tmp_path:
             run_checked(
                 [
@@ -616,7 +616,7 @@ class WhisperCpp:
             output_path (Path): Base path for the JSON transcript; whisper-cli
                 appends ``.json`` to it.
         """
-        rprint(f"Transcribing {input_path} to {output_path}")
+        print_progress(f"Transcribing {input_path} to {output_path}")
         json_path = output_path.with_name(f"{output_path.name}.json")
         with atomic_output(json_path) as tmp_json_path:
             # whisper-cli appends ".json" to the -of base path

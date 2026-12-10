@@ -15,6 +15,7 @@ import os
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 
 from collections import deque
@@ -585,7 +586,7 @@ def capture_checked(
                         if remaining <= 0:
                             raise subprocess.TimeoutExpired(cmd, timeout)
                         time.sleep(min(0.01, remaining))
-                else:
+                elif sys.platform != "linux":
                     # When waitid is unavailable, kqueue observes exit
                     # without waitpid; ESRCH at registration means the owned,
                     # still-unreaped child already exited before registration.
@@ -626,6 +627,10 @@ def capture_checked(
                                 )
                             if observed.fflags & select.KQ_NOTE_EXIT:
                                 break
+                else:
+                    raise RuntimeError(
+                        "Could not observe owned command exit without waitid."
+                    )
                 _kill_owned_tree(process)
             else:
                 while True:

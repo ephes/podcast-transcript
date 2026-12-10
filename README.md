@@ -275,6 +275,9 @@ Other backends print a warning when you supply `--processors`.
 The count applies to whisper-cpp CPU processing; GPU processing ignores it. The public
 `WhisperCpp` constructor enforces the same positive-integer requirement.
 
+Progress lines on stdout show printable paths literally, including brackets and emoji shortcodes.
+Use `--quiet` to suppress progress while keeping output paths, completion messages and diagnostics.
+
 Press Ctrl-C during transcription to cancel. The CLI prints `Aborted.` and exits with status 130.
 
 Example:

@@ -211,6 +211,9 @@ def transcribe_cli():
         ),
     )
     parser.add_argument(
+        "--quiet", action="store_true", help="Suppress transcription progress lines."
+    )
+    parser.add_argument(
         "--processors",
         type=positive_processors,
         help=(
@@ -229,6 +232,7 @@ def transcribe_cli():
         console.print(f"[red]Unexpected error during argument parsing: {e}[/red]")
         exit(1)
 
+    from .progress import print_progress, quiet_progress
     from .audio import safe_diagnostic, safe_display_source
     from .single_track import _EPISODE_LOCK_RELEASE_WARNING
     from .config import check_ffmpeg
@@ -249,11 +253,11 @@ def transcribe_cli():
                 file=sys.stderr,
             )
             sys.exit(1)
-        console.print(
-            f"Starting transcription for: {safe_display_source(mp3_url)}",
-            style="blue",
-            markup=False,
-        )
+        if not args.quiet:
+            print_progress(
+                f"Starting transcription for: {safe_display_source(mp3_url)}",
+                style="blue",
+            )
         check_ffmpeg()
         run_settings = copy(settings)
         if args.language is not None:
@@ -295,7 +299,11 @@ def transcribe_cli():
             backend = groq_from_settings(run_settings)
         else:
             backend = whisper_cpp_from_settings_and_args(run_settings, args)
-        transcript_paths = transcribe(mp3_url, backend)
+        token = quiet_progress.set(args.quiet)
+        try:
+            transcript_paths = transcribe(mp3_url, backend)
+        finally:
+            quiet_progress.reset(token)
         for name, path in transcript_paths.items():
             print_output_path(
                 console, f"Transcript in {name} format saved to:", path, "green"
