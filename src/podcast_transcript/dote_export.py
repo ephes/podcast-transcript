@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Iterable, Iterator
 from html import escape
 from pathlib import Path
 from typing import NamedTuple
@@ -24,6 +25,21 @@ class _ExportCue(NamedTuple):
     end_ms: int
     speaker: str
     text: str
+
+    @property
+    def subtitle_end_ms(self) -> int:
+        # Rounded endpoints can coincide. Subtitles display these cues for 1 ms.
+        return max(self.end_ms, self.start_ms + 1)
+
+
+def _clip_subtitles(
+    cues: Iterable[_ExportCue], start_ms: int, end_ms: int
+) -> Iterator[_ExportCue]:
+    for cue in cues:
+        start = max(start_ms, cue.start_ms)
+        end = min(end_ms, cue.subtitle_end_ms)
+        if start < end:
+            yield cue._replace(start_ms=start - start_ms, end_ms=end - start_ms)
 
 
 def _load_export_cues(
@@ -96,13 +112,12 @@ def _timed_cue_text(cue: _ExportCue) -> str | None:
 
 
 def _cue_span(cue: _ExportCue, *, separator: str) -> str:
-    # Keep quantized zero spans visible, even at the DOTe ceiling.
     start_time = _format_timecode(cue.start_ms, separator=separator)
-    end_time = _format_timecode(max(cue.end_ms, cue.start_ms + 1), separator=separator)
+    end_time = _format_timecode(cue.subtitle_end_ms, separator=separator)
     return f"{start_time} --> {end_time}"
 
 
-def _write_webvtt(cues: tuple[_ExportCue, ...], vtt_path: Path) -> None:
+def _write_webvtt(cues: Iterable[_ExportCue], vtt_path: Path) -> None:
     with atomic_output(vtt_path) as temporary:
         with temporary.open("x", encoding="utf-8") as target:
             write_complete(target.write, "WEBVTT\n")
@@ -120,7 +135,7 @@ def convert_to_srt(dote_path: Path, srt_path: Path) -> None:
     _write_srt(_load_standalone_export_cues(dote_path, srt_path), srt_path)
 
 
-def _write_srt(cues: tuple[_ExportCue, ...], srt_path: Path) -> None:
+def _write_srt(cues: Iterable[_ExportCue], srt_path: Path) -> None:
     with atomic_output(srt_path) as temporary:
         with temporary.open("x", encoding="utf-8") as target:
             number = 0
@@ -163,9 +178,28 @@ def export_cli() -> int:
     parser.add_argument("source", type=Path, help="Edited DOTe JSON file")
     parser.add_argument("--format", required=True, choices=converters)
     parser.add_argument("destination", type=Path, help="File to write")
+    parser.add_argument(
+        "--clip-ms",
+        nargs=2,
+        type=int,
+        metavar=("START", "END"),
+        help="VTT/SRT only: export from START (inclusive) to END (exclusive) in "
+        "milliseconds, with timestamps relative to START",
+    )
     args = parser.parse_args()
+    if args.clip_ms is not None:
+        if args.format not in {"vtt", "srt"}:
+            parser.error("--clip-ms requires --format vtt or srt")
+        start, end = args.clip_ms
+        if not 0 <= start < end:
+            parser.error("--clip-ms requires 0 <= START < END")
     try:
-        converters[args.format](args.source, args.destination)
+        if args.clip_ms is None:
+            converters[args.format](args.source, args.destination)
+        else:
+            cues = _load_standalone_export_cues(args.source, args.destination)
+            writer = _write_webvtt if args.format == "vtt" else _write_srt
+            writer(_clip_subtitles(cues, start, end), args.destination)
     except PublicationUncertainError as exc:
         # The export already replaced the destination; only its durability is unknown.
         print(
