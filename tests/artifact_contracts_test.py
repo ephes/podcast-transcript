@@ -166,6 +166,7 @@ def combine_multiple(source, out):
 FORMAT_EXPORTERS = [
     track.convert_dote_to_podlove,
     track.convert_to_webvtt,
+    track.convert_to_srt,
     track.convert_to_plaintext,
 ]
 EXPORTERS = [combine_one, combine_multiple, *FORMAT_EXPORTERS]

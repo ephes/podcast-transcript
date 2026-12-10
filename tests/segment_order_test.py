@@ -48,6 +48,7 @@ def test_raw_and_cached_raw_refuse_decreasing_starts(tmp_path):
     "converter",
     [
         single_track.convert_to_webvtt,
+        single_track.convert_to_srt,
         single_track.convert_dote_to_podlove,
         single_track.convert_to_plaintext,
     ],

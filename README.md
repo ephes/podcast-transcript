@@ -30,6 +30,7 @@ A simple command-line tool to generate transcripts for podcast episodes or other
   - DOTe JSON
   - Podlove JSON
   - WebVTT (subtitle format)
+  - SRT (SubRip subtitle format)
   - Plaintext
 
 ## Prerequisites
@@ -245,13 +246,22 @@ MP3, AAC, WAV and FLAC input are supported. The default backend is local `whispe
 transcribe <audio_source>
 transcribe "/path/to/local audio.wav"
 transcribe --language de --model ggml-large-v3.bin episode.mp3
+transcribe --prompt "Python, Django, Wagtail" episode.mp3
 transcribe --help
 transcribe --version
 ```
 
 `--help` and `--version` work without media tools and leave the transcript directories untouched.
-For transcription, `--language` and `--model` override the corresponding environment and
-`.env` settings for this invocation. The selected model and language identify the transcript cache.
+For transcription, `--language`, `--model` and `--prompt` override the corresponding environment
+and `.env` settings (`TRANSCRIPT_LANGUAGE`, `TRANSCRIPT_MODEL_NAME`, `TRANSCRIPT_PROMPT`) for this
+invocation. The selected model, language and prompt identify the transcript cache, so a different
+prompt transcribes the episode again. The episode's `cache.json` is limited to 64 KiB and is
+checked twice. Configured settings (backend, model, language, prompt, MLX word timestamps,
+Voxhelm service URL) beyond the limit are refused before the audio is prepared, so the published
+transcripts stay untouched. The local model fingerprint and the per-chunk audio digests are known
+only after preparation; settings that exceed the limit only together with them are refused before
+any new transcript is written. Preparing a changed local source has by then already discarded the
+transcripts of the old source, as it does on every run.
 Before accessing the source, the default backend checks for `whisper-cli` on PATH and a regular
 model file. Relative model paths resolve from `TRANSCRIPT_HOME/whisper-cpp-models/`;
 an absolute path selects the file directly. Local restore needs no media tools.
@@ -295,7 +305,7 @@ The transcription process involves the following steps:
 3. Split the audio into chunks if it exceeds 25 MiB or 7,200 seconds; enforce both limits before publishing the chunk manifest.
 4. Transcribe each audio chunk using either whisper-cpp (converts mp3 to wav first), mlx-whisper, the Groq API, or Voxhelm.
 5. Combine the transcribed chunks into a single transcript.
-6. Generate output files in DOTe JSON, Podlove JSON, and WebVTT formats.
+6. Generate output files in DOTe JSON, Podlove JSON, WebVTT, SRT and plaintext formats.
 
 The output files are saved in a directory within the transcript directory. The directory name is the
 episode's file name (up to the first `.`) plus a short hash of the full URL or absolute file path, for
@@ -496,7 +506,10 @@ copies it to private owned staging, rechecks the copied inventory digest, valida
 transcript schemas and checks the current source/chunk completion markers against
 the recorded audio generation. Native `*.whisper-cpp.json` chunks must pass the same
 64 MiB limit and schema checks as fresh whisper-cli output. Restore uses the admitted DOTe transcript to regenerate Podlove,
-WebVTT and plaintext in staging with the same exporters as a new transcription. It publishes
+WebVTT, SRT and plaintext in staging with the same exporters as a new transcription. Backups
+made before the SRT export existed contain no `.srt` file; they are still admitted and their
+restore publishes a generated SRT export. Once a backup contains a `.srt` file, it is part of the
+verified inventory like every other export. It publishes
 those exports alongside DOTe and the backed-up chunk transcripts, removes stale transcript files,
 and publishes the original `cache.json` bytes last. The recovery copy stays available for another
 restore. Snapshot admission and export conversion failures preserve current exports and metadata.
@@ -615,17 +628,17 @@ copied from stdout unchanged. A path that Python's `str.isprintable()` rejects (
 control characters, undecodable bytes, but also spaces other than the ASCII space, such as a
 non-breaking space) is printed as a quoted Python string literal with escapes (for example
 `'/out/tab\there/episode.txt'`) instead; decode the literal to get the path. The output inventory and both receipts share one suffix-to-label
-mapping in `audio.py`. During a transcription run, missing Podlove, WebVTT, and plaintext
+mapping in `audio.py`. During a transcription run, missing Podlove, WebVTT, SRT and plaintext
 exports are generated from one validated snapshot of the combined DOTe. An edit after
 that snapshot does not affect these exports. Existing exports are reused when the chunk receipts
 match. Repairing missing exports checks the combined DOTe against the 250,000-line episode
 limit before building export cues. If it exceeds the limit, existing files are preserved.
 Correct or remove the cached combined DOTe and rerun. A regenerated DOTe chunk refreshes
 every export from the new combined DOTe.
-Combining multiple DOTe chunks and exporting WebVTT or plaintext check each staged write for
+Combining multiple DOTe chunks and exporting WebVTT, SRT or plaintext check each staged write for
 completeness. An incomplete write aborts publication and preserves any existing destination file.
 
-When calling the standalone Podlove, WebVTT or plaintext converters, choose a destination
+When calling the standalone Podlove, WebVTT, SRT or plaintext converters, choose a destination
 distinct from the DOTe source. A destination that refers to the same file, including through
 another path spelling or a hard link or symlink, raises `ValueError` before publication.
 
@@ -642,12 +655,22 @@ another path spelling or a hard link or symlink, raises `ValueError` before publ
   [WebVTT parsing rule](https://www.w3.org/TR/webvtt1/#webvtt-parser-algorithm).
   Blank or whitespace-only cues are omitted. Nonblank cues whose start and end coincide after
   nearest-millisecond rounding (including equal source endpoints) render with an end one millisecond
-  after the start. Other timings, overlaps and cue order are preserved. This display policy changes
-  only WebVTT: raw source times and DOTe's existing rounded timestamps remain unchanged.
+  after the start. Other timings, overlaps and cue order are preserved. This display policy, shared
+  with the SRT export, changes only the subtitle exports: raw source times and DOTe's existing rounded timestamps remain unchanged.
   WebVTT formats both endpoints from the milliseconds parsed during DOTe validation,
   using a decimal point and padding hours to at least two digits. Redundant leading hour
   zeros in older DOTe files are removed from the WebVTT export.
   Cues are written as UTF-8 to a private staging file, then the export is published after writing succeeds.
+- **SRT (*.srt)**: The SubRip subtitle format expected by many video and editing tools.
+  Cues are numbered from 1 and separated by a blank line; times use `HH:MM:SS,mmm` with a
+  decimal comma. Cue text and timing follow the WebVTT rules above: the same line-break
+  normalization, NUL rendered as U+FFFD, blank or whitespace-only cues omitted (without using
+  a number) and coinciding endpoints extended by one millisecond. Because a blank-looking line
+  ends an SRT cue, lines inside a cue that contain only whitespace are dropped. SRT has no escaping, so
+  `&`, `<` and `>` are written unchanged. Cues are written as UTF-8 to a private staging file,
+  then the export is published after writing succeeds. Episode caches created before the SRT
+  export get their `.srt` file on the next run with the same settings, generated from the
+  cached DOTe transcript without transcribing again.
 - **Plaintext**: UTF-8 transcript text, written one DOTe entry at a time to a private staging file.
   A trailing line break in a cue also separates it from the next cue. Otherwise the exporter inserts
   a platform newline between cues. Line breaks within cue text and at the end of the final cue are
@@ -655,9 +678,9 @@ another path spelling or a hard link or symlink, raises `ValueError` before publ
 
 ## Troubleshooting
 
-### Regenerating cached Podlove or WebVTT exports
+### Regenerating cached Podlove, WebVTT or SRT exports
 
-To apply current cue text and timing rules to a cached `.podlove.json` or `.webvtt` export,
+To apply current cue text and timing rules to a cached `.podlove.json`, `.webvtt` or `.srt` export,
 delete that file in the episode cache directory and rerun the same transcription command with
 the same backend settings. The cached transcript is reused to regenerate the export.
 
@@ -839,7 +862,8 @@ rm -r ~/.podcast-transcripts/transcripts/<episode-directory>  # or $TRANSCRIPT_D
 - [ ] Support for multitrack transcripts with speaker identification.
 - [x] Add support for other transcription backends (e.g., openAI, speechmatics, local whisper via pytorch).
 - [x] Add support for other audio formats (e.g., AAC, WAV, FLAC).
-- [ ] Add more output formats (e.g., SRT, TTML).
+- [x] Add SRT output.
+- [ ] Add more output formats (e.g., TTML).
 
 ## Development
 

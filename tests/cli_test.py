@@ -189,6 +189,8 @@ def test_cli_successful_backend_dispatch(
                 "whisper-large-v3-turbo",
                 "--language",
                 "de",
+                "--prompt",
+                "CLI vocabulary",
             ]
         )
     monkeypatch.setattr(sys, "argv", args)
@@ -218,6 +220,7 @@ def test_cli_successful_backend_dispatch(
             ("DOTe", "out.dote.json"),
             ("podlove", "out.podlove.json"),
             ("WebVTT", "out.webvtt"),
+            ("SRT", "out.srt"),
             ("plain text", "out.txt"),
         ]
     }
@@ -236,9 +239,8 @@ def test_cli_successful_backend_dispatch(
         metadata = backend_cache_metadata(backend)
         assert metadata["language"] == ("de" if custom else "en")
         assert metadata["model"] == backend.model_name
-        assert backend.prompt == (
-            "Synthetic vocabulary" if custom else "podcast-transcript"
-        )
+        assert backend.prompt == ("CLI vocabulary" if custom else "podcast-transcript")
+        assert metadata["prompt"] == backend.prompt
         if selected == "whisper-cpp":
             assert backend.processors == (7 if custom else 4)
             assert (
@@ -263,6 +265,9 @@ def test_cli_successful_backend_dispatch(
         podcast_transcript.transcribe_cli()
     assert error.value.code == 0
     assert settings.transcript_language == ("fr" if custom else "en")
+    assert settings.transcript_prompt == (
+        "Synthetic vocabulary" if custom else "podcast-transcript"
+    )
     assert calls == [str(source)]
     output = capsys.readouterr().out
     assert "Transcription complete!" in output
@@ -354,6 +359,7 @@ _LITERAL_OUTPUT_NAMES = [
     ("DOTe", "episode.dote.json"),
     ("podlove", "episode.podlove.json"),
     ("WebVTT", "episode.webvtt"),
+    ("SRT", "episode.srt"),
     ("plain text", "episode.txt"),
 ]
 
@@ -531,3 +537,47 @@ def test_cli_model_preflight_shows_unprintable_path_literally(
     assert result.value.code == 1
     output = capsys.readouterr().out
     assert repr(str(settings.whisper_cpp_models_dir / model)) in output
+
+
+def test_cli_prompt_changes_backend_prompt_and_cache_identity(
+    episode, monkeypatch, capsys
+):
+    import json
+
+    from podcast_transcript import config
+    from single_track_test import RecordingBackend
+
+    store, _ = episode
+    backends = []
+
+    def recording_backend(run_settings):
+        backend = RecordingBackend("old", "prompted transcript")
+        backend.prompt = run_settings.transcript_prompt
+        backends.append(backend)
+        return backend
+
+    monkeypatch.setattr(config, "check_ffmpeg", lambda: None)
+    monkeypatch.setattr(podcast_transcript, "groq_from_settings", recording_backend)
+
+    def run(*options):
+        argv = ["transcribe", "--backend", "groq", *options, store.url]
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(SystemExit) as error:
+            podcast_transcript.transcribe_cli()
+        assert error.value.code == 0, capsys.readouterr().out
+        return backends[-1]
+
+    unchanged = run()
+    assert unchanged.prompt == "podcast-transcript"
+    assert unchanged.calls == []
+
+    prompted = run("--prompt", "Wagtail, Django")
+    assert prompted.prompt == "Wagtail, Django"
+    assert len(prompted.calls) == 2
+    assert json.loads(store.cache_metadata_path.read_text())["prompt"] == (
+        "Wagtail, Django"
+    )
+    assert "prompted transcript" in store.output_path(".txt").read_text()
+
+    cached = run("--prompt", "Wagtail, Django")
+    assert cached.calls == []

@@ -595,6 +595,7 @@ def test_transcript_cache_without_metadata_is_discarded_but_audio_kept(tmp_path)
         audio.output_path(".dote.json"),
         audio.output_path(".podlove.json"),
         audio.output_path(".webvtt"),
+        audio.output_path(".srt"),
         audio.output_path(".txt"),
     ]
     for path in stale:
@@ -823,6 +824,92 @@ def test_webvtt_large_escaped_export_bytes(tmp_path):
         for i in range(512)
     )
     assert output.read_bytes() == expected.replace("\n", os.linesep).encode("utf-8")
+
+
+def test_srt_numbers_visible_cues_with_comma_timecodes(tmp_path):
+    from podcast_transcript.single_track import convert_to_srt
+
+    source = _write_dote(
+        tmp_path / "input.dote.json",
+        [
+            ("00:00:00,000", "00:00:01,500", "first & <b>literal</b>"),
+            ("00:00:01,500", "00:00:02,000", " \r\n\t"),
+            ("01:02:03,004", "01:02:03,004", "line\r\n \t\r\nbreak\0end\r\n"),
+            ("25:59:59,999", "25:59:59,999", "late"),
+        ],
+    )
+    original = source.read_bytes()
+    output = tmp_path / "output.srt"
+
+    convert_to_srt(source, output)
+
+    expected = (
+        "1\n00:00:00,000 --> 00:00:01,500\nfirst & <b>literal</b>\n"
+        "\n2\n01:02:03,004 --> 01:02:03,005\nline\nbreak\ufffdend\n"
+        "\n3\n25:59:59,999 --> 26:00:00,000\nlate\n"
+    )
+    assert output.read_bytes() == expected.replace("\n", os.linesep).encode("utf-8")
+    assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["  \nvisible words", "visible words\n \t", "\u3000\r\nvisible words\r\n\u3000"],
+)
+def test_srt_drops_blank_looking_lines_that_would_end_the_cue(tmp_path, text):
+    from podcast_transcript.single_track import convert_to_srt
+
+    source = _write_dote(
+        tmp_path / "input.dote.json",
+        [
+            ("00:00:00,000", "00:00:01,000", text),
+            ("00:00:01,000", "00:00:02,000", "  next"),
+        ],
+    )
+    output = tmp_path / "output.srt"
+
+    convert_to_srt(source, output)
+
+    expected = (
+        "1\n00:00:00,000 --> 00:00:01,000\nvisible words\n"
+        "\n2\n00:00:01,000 --> 00:00:02,000\n  next\n"
+    )
+    assert output.read_bytes() == expected.replace("\n", os.linesep).encode("utf-8")
+
+
+@pytest.mark.parametrize("text", ["", " ", "\r\n \t\n"])
+def test_srt_of_only_blank_cues_is_empty(tmp_path, text):
+    from podcast_transcript.single_track import convert_to_srt
+
+    source = _write_dote(
+        tmp_path / "input.dote.json",
+        [("00:00:00,000", "00:00:00,000", text)],
+    )
+    output = tmp_path / "output.srt"
+
+    convert_to_srt(source, output)
+
+    assert output.read_bytes() == b""
+
+
+def test_srt_mid_write_failure_preserves_previous_export(
+    tmp_path, fail_staged_text_write
+):
+    from podcast_transcript.single_track import convert_to_srt
+
+    source = _write_dote(
+        tmp_path / "input.dote.json",
+        [("00:00:00,000", "00:00:01,000", text) for text in ("first", "second")],
+    )
+    output = tmp_path / "output.srt"
+    output.write_bytes(b"previous subtitles")
+    fail_staged_text_write(output, successful_writes=1)
+
+    with pytest.raises(OSError, match="injected stage write failure"):
+        convert_to_srt(source, output)
+
+    assert output.read_bytes() == b"previous subtitles"
+    assert sorted(tmp_path.iterdir()) == [source, output]
 
 
 def test_webvtt_mid_write_failure_preserves_previous_export(

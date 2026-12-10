@@ -22,13 +22,14 @@ from .audio import (
     Audio,
     ModelBudget,
     GENERATED_TRANSCRIPT_RE,
+    LATER_TRANSCRIPT_OUTPUT_SUFFIXES,
     TRANSCRIPT_OUTPUT_LABELS,
     TRANSCRIPT_OUTPUT_SUFFIXES,
 )
 from .backends import MLX, TranscriptionBackend, Voxhelm, WhisperCpp
 from .config import private_mkdir, settings
 from .input_admission import file_generation
-from .json_input import load_control_json
+from .json_input import CONTROL_MAX_BYTES, load_control_json
 from .transcript_validation import (
     DOTE_MAX_MILLISECONDS,
     validate_segments,
@@ -179,18 +180,36 @@ def _directory_model_identity(path: Path, info: os.stat_result) -> str:
         os.close(root)
 
 
-def backend_cache_metadata(backend: TranscriptionBackend) -> dict:
-    """
-    Settings that change what a backend transcribes. They are stored in the
-    episode's ``cache.json``; different settings require a new transcript
-    generation. Secrets such as API keys are never included.
-    """
+def _backend_settings_metadata(backend: TranscriptionBackend) -> dict:
+    """The cache metadata known from configuration, without hashing a model."""
     metadata = {
         "backend": type(backend).__name__,
         "model": getattr(backend, "model_name", None),
         "language": getattr(backend, "language", None),
         "prompt": getattr(backend, "prompt", None),
     }
+    if isinstance(backend, MLX):
+        metadata["word_timestamps"] = backend.word_timestamps
+    if isinstance(backend, Voxhelm):
+        metadata["service"] = backend.cache_service_identity
+    return metadata
+
+
+def _check_cache_metadata_size(metadata: dict, consequence: str) -> None:
+    if len(json.dumps(metadata, sort_keys=True).encode("utf-8")) > CONTROL_MAX_BYTES:
+        raise RuntimeError(
+            "Transcription settings exceed the cache.json size limit; shorten the "
+            f"prompt, model, language or service URL. {consequence}"
+        )
+
+
+def backend_cache_metadata(backend: TranscriptionBackend) -> dict:
+    """
+    Settings that change what a backend transcribes. They are stored in the
+    episode's ``cache.json``; different settings require a new transcript
+    generation. Secrets such as API keys are never included.
+    """
+    metadata = _backend_settings_metadata(backend)
     if isinstance(backend, (WhisperCpp, MLX)):
         model_path = (
             backend.model_path
@@ -200,10 +219,6 @@ def backend_cache_metadata(backend: TranscriptionBackend) -> dict:
         identity = local_model_identity(model_path)
         if identity is not None:
             metadata["local_model_sha256"] = identity
-    if isinstance(backend, MLX):
-        metadata["word_timestamps"] = backend.word_timestamps
-    if isinstance(backend, Voxhelm):
-        metadata["service"] = backend.cache_service_identity
     return metadata
 
 
@@ -467,23 +482,57 @@ def convert_to_webvtt(dote_path: Path, vtt_path: Path) -> None:
     _write_webvtt(_load_standalone_export_cues(dote_path, vtt_path), vtt_path)
 
 
+def _timed_cue_text(cue: _ExportCue) -> str | None:
+    """Cue text for timed text formats, or ``None`` when nothing is visible.
+
+    A blank line ends a cue in WebVTT and SRT, so blank lines inside the text
+    collapse and NUL characters are replaced.
+    """
+    text = cue.text.replace("\0", "\ufffd")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"\n(?:[ \t]*\n)+", "\n", text).strip("\n")
+    return text if text.strip() else None
+
+
+def _cue_span(cue: _ExportCue, *, separator: str) -> str:
+    # Keep quantized zero spans visible, even at the DOTe ceiling.
+    start_time = _format_timecode(cue.start_ms, separator=separator)
+    end_time = _format_timecode(max(cue.end_ms, cue.start_ms + 1), separator=separator)
+    return f"{start_time} --> {end_time}"
+
+
 def _write_webvtt(cues: tuple[_ExportCue, ...], vtt_path: Path) -> None:
     with atomic_output(vtt_path) as temporary:
         with temporary.open("x", encoding="utf-8") as target:
             write_complete(target.write, "WEBVTT\n")
             for cue in cues:
-                text = cue.text.replace("\0", "\ufffd")
-                text = text.replace("\r\n", "\n").replace("\r", "\n")
-                text = re.sub(r"\n(?:[ \t]*\n)+", "\n", text).strip("\n")
-                if not text.strip():
+                text = _timed_cue_text(cue)
+                if text is None:
                     continue
-                # Keep quantized zero spans visible, even at the DOTe ceiling.
-                start_time = _format_timecode(cue.start_ms, separator=".")
-                end_time = _format_timecode(
-                    max(cue.end_ms, cue.start_ms + 1), separator="."
-                )
+                span = _cue_span(cue, separator=".")
                 text = escape(text, quote=False)
-                write_complete(target.write, f"\n{start_time} --> {end_time}\n{text}\n")
+                write_complete(target.write, f"\n{span}\n{text}\n")
+
+
+def convert_to_srt(dote_path: Path, srt_path: Path) -> None:
+    """Converts DOTe format to SubRip (SRT) format."""
+    _write_srt(_load_standalone_export_cues(dote_path, srt_path), srt_path)
+
+
+def _write_srt(cues: tuple[_ExportCue, ...], srt_path: Path) -> None:
+    with atomic_output(srt_path) as temporary:
+        with temporary.open("x", encoding="utf-8") as target:
+            number = 0
+            for cue in cues:
+                text = _timed_cue_text(cue)
+                if text is None:
+                    continue
+                # Any line that looks blank ends an SRT cue in common parsers.
+                text = "\n".join(line for line in text.split("\n") if line.strip())
+                number += 1
+                separator = "\n" if number > 1 else ""
+                span = _cue_span(cue, separator=",")
+                write_complete(target.write, f"{separator}{number}\n{span}\n{text}\n")
 
 
 def convert_to_plaintext(dote_path: Path, plaintext_path: Path) -> None:
@@ -508,6 +557,7 @@ def _derived_exports(
     return (
         (audio.output_path(".podlove.json"), _write_podlove),
         (audio.output_path(".webvtt"), _write_webvtt),
+        (audio.output_path(".srt"), _write_srt),
         (audio.output_path(".txt"), _write_plaintext),
     )
 
@@ -763,11 +813,19 @@ def restore_last_success(url: str) -> dict[str, Path]:
                     else:
                         load_whisper_transcript(path)
             # Legacy backups can contain readable derivatives from a different
-            # generation. Publish all formats from the same admitted DOTe cues.
+            # generation, or lack later formats such as SRT. Publish all formats
+            # from the same admitted DOTe cues.
             for path, write in _derived_exports(snapshot):
                 budget.check()
                 write(cues, path)
             budget.check()
+            # Publish the validated inventory plus every export written above,
+            # including ones the backup lacked; never rescan the staging.
+            snapshot_files += [
+                path
+                for path, _ in _derived_exports(snapshot)
+                if path not in snapshot_files
+            ]
             if manifest["audio"] != _audio_generation(audio):
                 raise RuntimeError("Changed prepared audio during recovery.")
             # Keep recovery untouched, even if a later copy/fsync fails.
@@ -879,6 +937,11 @@ def _current_generation_readable(audio: Audio) -> bool:
 
 def _transcribe_locked(audio: Audio, backend: TranscriptionBackend) -> dict[str, Path]:
     audio.validate_control_files()
+    # Refuse oversized settings before preparation, which discards transcripts
+    # of a changed source.
+    _check_cache_metadata_size(
+        _backend_settings_metadata(backend), "Previous transcripts were preserved."
+    )
     _remove_abandoned_staging(audio)
     audio_chunks = audio.prepare_audio_for_transcription()
     # Probe before transcription or invalidating outputs, so malformed audio
@@ -900,6 +963,8 @@ def _transcribe_locked(audio: Audio, backend: TranscriptionBackend) -> dict[str,
             "Restore the prepared audio or move the episode cache aside and retry."
         )
     metadata["chunk_sha256"] = provenance
+    # The per-chunk digests are known only after preparation.
+    _check_cache_metadata_size(metadata, "No new transcript was written.")
 
     def validate_audio(name: str | None) -> None:
         chunks = [chunk for chunk in audio_chunks if name is None or chunk.name == name]
@@ -914,7 +979,9 @@ def _transcribe_locked(audio: Audio, backend: TranscriptionBackend) -> dict[str,
         isinstance(cached, dict)
         and cached != metadata
         and all(
-            audio.output_path(suffix).is_file() for suffix in TRANSCRIPT_OUTPUT_SUFFIXES
+            audio.output_path(suffix).is_file()
+            for suffix in TRANSCRIPT_OUTPUT_SUFFIXES
+            if suffix not in LATER_TRANSCRIPT_OUTPUT_SUFFIXES
         )
     ):
         try:
@@ -970,8 +1037,16 @@ def _transcript_paths(audio: Audio) -> dict[str, Path]:
 
 
 def _transcript_files(
-    audio: Audio, *, budget: TranscriptWorkBudget | None = None
+    audio: Audio,
+    *,
+    budget: TranscriptWorkBudget | None = None,
+    complete: bool = False,
 ) -> list[Path]:
+    """Allowlisted transcript inventory of a generation.
+
+    ``complete`` is for generations this run wrote: they must contain every
+    export. Without it, a prior generation may lack later exports such as SRT.
+    """
     budget = budget or TranscriptWorkBudget()
     chunks = []
     try:
@@ -983,9 +1058,20 @@ def _transcript_files(
     except FileNotFoundError:
         pass
     budget.check()
-    return [
-        audio.output_path(suffix) for suffix in TRANSCRIPT_OUTPUT_SUFFIXES
-    ] + sorted(chunks)
+    outputs = []
+    for suffix in TRANSCRIPT_OUTPUT_SUFFIXES:
+        path = audio.output_path(suffix)
+        # Generations cached or backed up before a later export existed stay
+        # admitted without it. Once present, it is part of the inventory, so
+        # it cannot silently disappear from a backup either.
+        if (
+            not complete
+            and suffix in LATER_TRANSCRIPT_OUTPUT_SUFFIXES
+            and not os.path.lexists(path)
+        ):
+            continue
+        outputs.append(path)
+    return outputs + sorted(chunks)
 
 
 def _chunk_directory_generation(audio: Audio) -> tuple[int, ...] | None:
@@ -1015,7 +1101,7 @@ def _promote_transcripts(
     old_generation = _chunk_directory_generation(audio)
     new_generation = _chunk_directory_generation(staged)
     old_files = _transcript_files(audio, budget=budget)
-    new_files = _transcript_files(staged, budget=budget)
+    new_files = _transcript_files(staged, budget=budget, complete=True)
     old_file_generations = {
         path: _transcript_file_generation(path, budget)
         for path in [*old_files, audio.cache_metadata_path]
