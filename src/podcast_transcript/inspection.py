@@ -25,7 +25,8 @@ def show_cache(source: str) -> int:
     episode = EpisodePaths(base_dir=root, url=source)
     print(f"Episode directory: {display_path(episode.podcast_dir)}")
     if episode.podcast_dir.is_symlink():
-        raise RuntimeError("Episode directory is a symlink.")
+        print("Episode directory is a symlink.", file=sys.stderr)
+        return 1
     found = False
     for suffix, label in TRANSCRIPT_OUTPUT_LABELS.items():
         path = episode.output_path(suffix)
@@ -55,7 +56,12 @@ def show_cache(source: str) -> int:
 
 
 def show_config(args: argparse.Namespace) -> int:
-    settings = effective_settings(Settings(create_dirs=False), args)
+    try:
+        settings = effective_settings(Settings(create_dirs=False), args)
+    except RuntimeError as error:
+        # Dotenv admission errors identify the failed check, never the value.
+        print(display_path(error), file=sys.stderr)
+        return 1
     backend = settings.transcript_backend
     if backend not in DEFAULT_MODELS:
         print("Unsupported TRANSCRIPT_BACKEND.", file=sys.stderr)
@@ -90,6 +96,21 @@ def show_config(args: argparse.Namespace) -> int:
         print(
             f"{name} = {show(value) if value is not None else 'not set'} ({settings.sources.get(name, 'default')})"
         )
+    for name, attribute in (
+        ("TRANSCRIPT_HTTP_READ_TIMEOUT", "http_read_timeout_seconds"),
+        ("TRANSCRIPT_MEDIA_TIMEOUT", "media_timeout_seconds"),
+        (
+            "TRANSCRIPT_LOCAL_TRANSCRIPTION_TIMEOUT",
+            "local_transcription_timeout_seconds",
+        ),
+        ("TRANSCRIPT_SOURCE_MAX_BYTES", "source_max_bytes"),
+        ("TRANSCRIPT_SOURCE_TOTAL_TIMEOUT", "source_total_timeout_seconds"),
+    ):
+        try:
+            getattr(settings, attribute)
+        except ValueError:
+            print(f"Invalid value for {name}.", file=sys.stderr)
+            return 1
     if backend == "whisper-cpp":
         print(
             f"processors = {args.processors or 4} ({'flag' if args.processors else 'default'})"

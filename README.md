@@ -259,7 +259,8 @@ transcribe --version
 Use `transcribe --show-config` to see the effective settings and their sources. You can try
 overrides such as `transcribe --show-config --backend mlx --language de` before transcribing.
 API keys appear as set or not set. The tool preflight checks ffmpeg, ffprobe and the selected
-local backend's requirements. Exit 1 indicates an inspection or tool-check failure.
+local backend's requirements. Invalid timeout or byte limits are reported by setting name.
+Exit 1 indicates an inspection or tool-check failure.
 
 Use `transcribe --show-cache SOURCE` with the original local path or full URL to print the
 episode directory, published export paths, any previous generation directory and the cached

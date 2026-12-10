@@ -683,5 +683,29 @@ def test_show_config_sources_and_secrets(tmp_path, monkeypatch):
         "Tool preflight: OK",
     ):
         assert line in result.stdout.splitlines()
-    assert "secret" not in result.stdout + result.stderr
+    for secret in ("dotenv-secret", "query-secret"):
+        assert secret not in result.stdout + result.stderr
     assert not (tmp_path / "unused").exists()
+
+
+@pytest.mark.parametrize(
+    ("dotenv", "message"),
+    [
+        (
+            "GROQ_API_KEY=first-token\nGROQ_API_KEY=second-token",
+            "Duplicate dotenv key: GROQ_API_KEY.",
+        ),
+        (
+            "TRANSCRIPT_MEDIA_TIMEOUT=invalid",
+            "Invalid value for TRANSCRIPT_MEDIA_TIMEOUT.",
+        ),
+    ],
+)
+def test_show_config_identifies_invalid_setting(tmp_path, monkeypatch, dotenv, message):
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path))
+    (tmp_path / ".env").write_text(dotenv)
+    result = inspect_cli("--show-config")
+    assert result.returncode == 1
+    assert message in result.stderr
+    for secret in ("first-token", "second-token"):
+        assert secret not in result.stdout + result.stderr
