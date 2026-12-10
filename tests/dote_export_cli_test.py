@@ -259,6 +259,16 @@ def test_check_subtitles(tmp_path, source, export, fmt, clip, field, value):
     check(0, "Up to date")
 
 
+def test_check_through_missing_directory_reports_missing(tmp_path, source, export):
+    target = tmp_path / "absent" / ".." / source.name
+    original = source.read_bytes()
+    result = export(source, "--format", "srt", target, "--check")
+    assert result.returncode == 5, result.stderr
+    assert result.stdout.strip() == f"Missing: {target}"
+    assert source.read_bytes() == original
+    assert not (tmp_path / "absent").exists()
+
+
 @pytest.mark.parametrize("fmt", ["txt", "podlove"])
 def test_check_rejects_other_formats(tmp_path, source, export, fmt):
     target = tmp_path / "out"

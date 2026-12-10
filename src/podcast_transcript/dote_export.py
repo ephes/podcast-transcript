@@ -190,9 +190,10 @@ def _check_subtitles(
         with rendered.open("rb") as expected:
             try:
                 with closing(regular_file_blocks(destination)) as blocks:
-                    matches = all(
-                        expected.read(len(block)) == block for block in blocks
-                    )
+                    # Read to the end so the stability check after the last block runs.
+                    matches = True
+                    for block in blocks:
+                        matches = matches and expected.read(len(block)) == block
             except FileNotFoundError:
                 print(f"Missing: {display_path(destination)}")
                 return 5
@@ -241,8 +242,11 @@ def export_cli() -> int:
         if args.clip_ms is None and not args.check:
             converters[args.format](args.source, args.destination)
         else:
-            cues: Iterable[_ExportCue] = _load_standalone_export_cues(
-                args.source, args.destination
+            # A check never writes, so it needs no guard against replacing the source.
+            cues: Iterable[_ExportCue] = (
+                _load_export_cues(args.source)
+                if args.check
+                else _load_standalone_export_cues(args.source, args.destination)
             )
             if args.clip_ms is not None:
                 cues = _clip_subtitles(cues, start, end)
