@@ -247,6 +247,8 @@ chunk manifest are installed. After an interruption at this point, rerun normall
 same URL and network access. The command downloads and prepares again even if the new
 source file is already in place. Once installation finishes, a transcription failure can
 be retried normally from the new audio. Previous exports may already be gone by then.
+A hard stop can leave a full copy of the audio in a private `.prepare-*` directory.
+Remove abandoned preparation directories manually only when no invocation is active.
 These limits also bound each local-source hash/copy pass, excluding backend uploads and model hashing.
 Local admission opens one nonblocking descriptor and accepts only regular files; FIFOs, devices and
 sockets are refused before reading. Actual bytes, including file growth, are counted. Elapsed time
@@ -293,8 +295,8 @@ checked twice. Configured settings (backend, model, language, prompt, MLX word t
 Voxhelm service URL) beyond the limit are refused before the audio is prepared, so the published
 transcripts stay untouched. The local model fingerprint and the per-chunk audio digests are known
 only after preparation; settings that exceed the limit only together with them are refused before
-any new transcript is written. Preparing a changed local source has by then already discarded the
-transcripts of the old source, as it does on every run.
+any new transcript is written. By then, installing changed audio from a local file or a
+refreshed URL (including a pending retry) has already retired the old transcripts.
 Before accessing the source, whisper-cpp checks for `whisper-cli` on PATH and a regular
 model file. Relative model paths resolve from `TRANSCRIPT_HOME/whisper-cpp-models/`;
 an absolute path selects the file directly. Local restore needs no media tools.
