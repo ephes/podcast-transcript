@@ -309,8 +309,18 @@ MAX_CHUNK_COUNT = 512
 
 
 class Audio(EpisodePaths):
-    def __init__(self, *, base_dir: Path, url: str, title: str | None = None):
+    def __init__(
+        self,
+        *,
+        base_dir: Path,
+        url: str,
+        title: str | None = None,
+        refresh_source: bool = False,
+    ):
         super().__init__(base_dir=base_dir, url=url, title=title)
+        if refresh_source and not self._is_http_url:
+            raise ValueError("--refresh-source requires an HTTP(S) URL")
+        self.refresh_source = refresh_source
         self._probed_durations: dict[tuple[int, ...], float] = {}
 
     def __repr__(self):
@@ -727,7 +737,7 @@ class Audio(EpisodePaths):
         durable_unlink(self.source_metadata_path)
         return True
 
-    def _prepare_changed_local_source(self) -> list[Path]:
+    def _prepare_changed_source(self, *, interrupted: bool = False) -> list[Path]:
         """Prepare fully before retiring any files from the previous generation."""
         with tempfile.TemporaryDirectory(
             prefix=".prepare-", dir=self.podcast_dir
@@ -736,12 +746,22 @@ class Audio(EpisodePaths):
             staged.podcast_dir = Path(directory)
             staged.episode_chunks_dir = staged.podcast_dir / "chunks"
             staged.make_sure_audio_file_exists()
+            fingerprint = self._content_fingerprint(staged.episode_path)
+            if self._is_http_url and not interrupted and self.episode_path.is_file():
+                if (
+                    self.episode_path.stat().st_size
+                    == staged.episode_path.stat().st_size
+                    and self._content_fingerprint(self.episode_path) == fingerprint
+                ):
+                    self.make_sure_audio_file_is_resampled()
+                    return self.split_into_chunks()
             staged.make_sure_audio_file_is_resampled()
             chunks = staged.split_into_chunks()
-            fingerprint = self._content_fingerprint(staged.episode_path)
 
-            # Preparation succeeded. A promotion interrupted before source.json
-            # is written is retried in staging on the next invocation.
+            # Legacy HTTP caches have no source marker. Record intent before
+            # any destructive step, even if the source itself moves first.
+            if self._is_http_url:
+                write_text_atomic(self.source_metadata_path, '{"refresh_pending":true}')
             durable_unlink(self.chunks_manifest_path)
             self._remove_cached_transcripts()
             self._remove_generated_chunks()
@@ -759,14 +779,18 @@ class Audio(EpisodePaths):
             self._probed_durations.update(staged._probed_durations)
             return [self.episode_chunks_dir / chunk.name for chunk in chunks]
 
-    def validate_control_files(self) -> None:
+    def validate_control_files(self) -> dict | None:
         """Admit all present controls before preparation can retire a generation."""
-        for path in (self.cache_metadata_path, self.source_metadata_path):
-            try:
-                load_control_json(path, expected_type=dict)
-            except FileNotFoundError:
-                pass
+        try:
+            load_control_json(self.cache_metadata_path, expected_type=dict)
+        except FileNotFoundError:
+            pass
+        try:
+            source = load_control_json(self.source_metadata_path, expected_type=dict)
+        except FileNotFoundError:
+            source = None
         self._read_cached_chunk_names()
+        return source
 
     def prepare_audio_for_transcription(self) -> list[Path]:
         """
@@ -777,10 +801,14 @@ class Audio(EpisodePaths):
         """
         self._probed_durations.clear()
         self.validate_storage_roles()
-        self.validate_control_files()
+        source = self.validate_control_files()
         private_mkdir(self.podcast_dir)
-        if not self._is_http_url and self._local_source_changed():
-            return self._prepare_changed_local_source()
+        if self._is_http_url:
+            interrupted = source == {"refresh_pending": True}
+            if self.refresh_source or interrupted:
+                return self._prepare_changed_source(interrupted=interrupted)
+        elif self._local_source_changed():
+            return self._prepare_changed_source()
         self.make_sure_audio_file_exists()
         self.make_sure_audio_file_is_resampled()
         return self.split_into_chunks()

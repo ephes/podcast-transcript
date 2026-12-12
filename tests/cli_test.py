@@ -785,3 +785,30 @@ def test_json_rejects_inspection_modes(tmp_path, monkeypatch, mode):
     assert result.returncode == 2
     assert result.stdout == ""
     assert "--json applies only to" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["local.mp3"],
+        ["--show-config"],
+        ["--show-cache", "https://example.test/a"],
+        ["--restore-last-success", "https://example.test/a"],
+    ],
+)
+def test_refresh_requires_url_transcription(monkeypatch, args):
+    monkeypatch.setattr(sys, "argv", ["transcribe", "--refresh-source", *args])
+    with pytest.raises(SystemExit) as exc:
+        podcast_transcript.transcribe_cli()
+    assert exc.value.code == 2
+
+
+def test_cli_refresh_source(monkeypatch, mocker, whisper_files):
+    url = "https://example.test/audio.mp3"
+    monkeypatch.setattr(sys, "argv", ["transcribe", "--refresh-source", url])
+    mocker.patch("podcast_transcript.config.check_ffmpeg")
+    pipeline = mocker.patch.object(podcast_transcript, "transcribe", return_value={})
+    with pytest.raises(SystemExit) as exc:
+        podcast_transcript.transcribe_cli()
+    assert exc.value.code == 0
+    pipeline.assert_called_once_with(url, mocker.ANY, refresh_source=True)

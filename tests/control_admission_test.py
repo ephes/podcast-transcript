@@ -115,7 +115,7 @@ def test_control_preflight_precedes_changed_source_retirement(
     monkeypatch.setattr(single_track.settings, "transcript_dir", store.base_dir)
     monkeypatch.setattr(
         type(audio),
-        "_prepare_changed_local_source",
+        "_prepare_changed_source",
         lambda *a: pytest.fail("retirement before control admission"),
     )
     with pytest.raises(RuntimeError, match=rf"control JSON in .*{marker}\.json"):

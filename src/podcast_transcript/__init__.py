@@ -240,6 +240,11 @@ def transcribe_cli():
     )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
+        "--refresh-source",
+        action="store_true",
+        help="Download the HTTP(S) source again and rebuild if its bytes changed.",
+    )
+    modes.add_argument(
         "--show-cache",
         action="store_true",
         help="List published transcripts for the source and exit.",
@@ -288,6 +293,15 @@ def transcribe_cli():
         parser.error("--show-config takes no source")
     if not args.show_config and mp3_url is None:
         parser.error("a source is required")
+    if args.refresh_source:
+        from .episode_paths import is_url
+
+        try:
+            remote = is_url(mp3_url)
+        except ValueError:
+            remote = False
+        if not remote:
+            parser.error("--refresh-source requires an HTTP(S) URL")
     if args.json and (args.show_cache or args.show_config):
         parser.error("--json applies only to transcription and --restore-last-success")
     if args.show_cache or args.show_config:
@@ -400,6 +414,8 @@ def _run(args: argparse.Namespace, backend_choices: tuple[str, ...], console: Co
         backend = whisper_cpp_from_settings_and_args(run_settings, args)
     token = quiet_progress.set(args.quiet)
     try:
+        if args.refresh_source:
+            return transcribe(mp3_url, backend, refresh_source=True)
         return transcribe(mp3_url, backend)
     finally:
         quiet_progress.reset(token)

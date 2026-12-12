@@ -228,8 +228,25 @@ are refused before source publication or subsequent audio preparation. If suppli
 `Content-Length` must be a single decimal value and match the streamed byte count. Every block
 must be written completely to the staging file before the download can be published. Rejected
 downloads close their response and remove partial files, preserving any existing target.
-Previously cached sources are reused without a new HTTP request; if an older run cached a fragment,
-move that episode directory aside and rerun to download it again.
+A normal cache hit makes no source request. If the publisher replaced the audio at the
+same URL or an older run cached a fragment, use the original full URL with this option.
+
+```shell
+transcribe --refresh-source https://example.org/episode.mp3
+```
+
+This transcription option accepts HTTP(S) sources only. Under the episode lock, it downloads
+into private staging with the same limits. If the cached and downloaded bytes match by
+SHA-256, normal cache reuse applies, including the usual settings checks. A change, even at
+the same length, replaces the audio and retires all current transcripts only after resampling
+and chunk preparation succeed. Allow space for both copies. If download or preparation fails,
+the previous exports remain readable. Retry with `--refresh-source` to fetch again.
+
+During replacement, `source.json` records a pending refresh until the complete audio and
+chunk manifest are installed. After an interruption at this point, rerun normally with the
+same URL and network access. The command downloads and prepares again even if the new
+source file is already in place. Once installation finishes, a transcription failure can
+be retried normally from the new audio. Previous exports may already be gone by then.
 These limits also bound each local-source hash/copy pass, excluding backend uploads and model hashing.
 Local admission opens one nonblocking descriptor and accepts only regular files; FIFOs, devices and
 sockets are refused before reading. Actual bytes, including file growth, are counted. Elapsed time
@@ -916,8 +933,8 @@ must contain a finite, nonnegative number. Chunks require a positive duration. M
 metadata and process failures stop the pipeline with a bounded diagnostic before transcription.
 Newly split chunks are probed before publishing chunk/source completion markers. An invalid duration
 or a failed probe on an already cached chunk preserves existing combined outputs. Delete
-`chunks/chunks.json` to regenerate the chunks from cached resampled audio, or delete the episode
-directory to download a corrected URL source. Fix a failing ffprobe installation before rerunning.
+`chunks/chunks.json` to regenerate the chunks from cached resampled audio, or run
+`transcribe --refresh-source URL` to download a corrected URL source. Fix a failing ffprobe installation before rerunning.
 
 ### Recovering an invalid chunk manifest
 

@@ -7,6 +7,8 @@ Unreleased
 
 ### Features
 
+- Use `transcribe --refresh-source URL` to check for corrected HTTP(S) audio. Identical downloads reuse the cache. Changed audio replaces the previous generation after successful preparation, and a normal retry detects interrupted replacements.
+
 - Check edited DOTe subtitles with `dote-reading-speed SOURCE --max-cps LIMIT`. It reports the start time and reading speed of each cue above the selected limit.
 
 - Adjust VTT and SRT subtitles for an added or shortened intro with `dote-export --offset-ms MS`. Export and `--check` apply the offset after clipping.

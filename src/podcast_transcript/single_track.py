@@ -480,8 +480,12 @@ def _episode_lock(audio: Audio):
                     BaseException.add_note(body_error, _EPISODE_LOCK_RELEASE_WARNING)
 
 
-def transcribe(url: str, backend: TranscriptionBackend) -> dict[str, Path]:
-    audio = Audio(base_dir=settings.transcript_dir, url=url)
+def transcribe(
+    url: str, backend: TranscriptionBackend, *, refresh_source: bool = False
+) -> dict[str, Path]:
+    audio = Audio(
+        base_dir=settings.transcript_dir, url=url, refresh_source=refresh_source
+    )
     with _episode_lock(audio):
         return _transcribe_locked(audio, backend)
 

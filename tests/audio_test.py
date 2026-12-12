@@ -589,3 +589,109 @@ def test_source_download_closes_redirects_without_reading(mocker, audio, outcome
         assert set(request.extensions["timeout"].values()) == {5.0}
         assert request.headers["Accept-Encoding"] == "identity"
     assert list(audio.episode_chunks_dir.iterdir()) == [audio.episode_path]
+
+
+@pytest.fixture
+def cached_url(audio, mock_http, mocker):
+    from podcast_transcript import single_track
+    from single_track_test import RecordingBackend
+
+    routes, seen = mock_http
+    routes[audio.url] = httpx.Response(200, content=b"old")
+    mocker.patch.object(settings, "transcript_dir", audio.base_dir)
+    mocker.patch.object(audio_module, "get_audio_duration", return_value=1.0)
+    resample = mocker.patch.object(
+        audio_module,
+        "resample_audio",
+        side_effect=lambda src, dst: dst.write_bytes(src.read_bytes()),
+    )
+    paths = single_track.transcribe(audio.url, RecordingBackend("model", "before"))
+    seen.clear()
+    resample.reset_mock()
+    return RecordingBackend("model", "after"), paths, resample
+
+
+def test_refresh_same_then_equal_length_correction(audio, cached_url, mock_http):
+    from podcast_transcript import transcribe
+
+    backend, paths, resample = cached_url
+    routes, seen = mock_http
+    routes[audio.url] = httpx.Response(200, content=b"old")
+    transcribe(audio.url, backend)
+    assert seen == []
+    before = {path: path.stat().st_ino for path in paths.values()}
+    transcribe(audio.url, backend, refresh_source=True)
+    assert seen == [audio.url]
+    assert not backend.calls
+    resample.assert_not_called()
+    assert {path: path.stat().st_ino for path in paths.values()} == before
+
+    routes[audio.url] = httpx.Response(200, content=b"new")
+    transcribe(audio.url, backend, refresh_source=True)
+    assert seen == [audio.url, audio.url]
+    assert len(backend.calls) == 1
+    assert backend.calls[0].read_bytes() == audio.episode_path.read_bytes() == b"new"
+    for path in paths.values():
+        assert "after" in path.read_text() and "before" not in path.read_text()
+    transcribe(audio.url, backend)
+    assert len(seen) == 2 and len(backend.calls) == 1
+
+
+@pytest.mark.parametrize("failure", ["stream", "limit", "resample", "probe"])
+def test_failed_refresh_preserves_cache(audio, cached_url, mock_http, mocker, failure):
+    from podcast_transcript import transcribe
+
+    backend, paths, resample = cached_url
+    routes, seen = mock_http
+
+    class BrokenStream(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"part"
+            raise httpx.ReadError("reset")
+
+    routes[audio.url] = httpx.Response(200, content=b"updated")
+    if failure == "stream":
+        routes[audio.url] = httpx.Response(200, stream=BrokenStream())
+    elif failure == "limit":
+        mocker.patch.object(settings, "transcript_source_max_bytes", 4)
+    elif failure == "resample":
+        resample.side_effect = RuntimeError("resample")
+    else:
+        audio_module.get_audio_duration.return_value = 0
+
+    before = {path: path.read_bytes() for path in paths.values()}
+    with pytest.raises(RuntimeError):
+        transcribe(audio.url, backend, refresh_source=True)
+    assert {path: path.read_bytes() for path in paths.values()} == before
+    assert audio.episode_path.read_bytes() == b"old"
+    assert not list(audio.podcast_dir.glob(".prepare-*"))
+    audio_module.get_audio_duration.return_value = 1.0
+    transcribe(audio.url, backend)
+    assert seen == [audio.url]
+    assert not backend.calls
+
+
+def test_normal_restart_after_source_moved(audio, cached_url, mock_http, monkeypatch):
+    from podcast_transcript import transcribe
+
+    backend, paths, _ = cached_url
+    routes, seen = mock_http
+    replace = audio_module.durable_replace
+
+    def interrupt(source, target):
+        replace(source, target)
+        if target == audio.episode_path:
+            raise KeyboardInterrupt
+
+    routes[audio.url] = httpx.Response(200, content=b"new")
+    with monkeypatch.context() as patch:
+        patch.setattr(audio_module, "durable_replace", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            transcribe(audio.url, backend, refresh_source=True)
+    assert audio.episode_path.read_bytes() == b"new"
+    assert audio.resampled_episode_path.read_bytes() == b"old"
+    routes[audio.url] = httpx.Response(200, content=b"new")
+    transcribe(audio.url, backend)
+    assert seen == [audio.url, audio.url]
+    assert backend.calls[0].read_bytes() == b"new"
+    assert paths["plain text"].read_text() == "after"
