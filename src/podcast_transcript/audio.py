@@ -748,10 +748,16 @@ class Audio(EpisodePaths):
             staged.make_sure_audio_file_exists()
             fingerprint = self._content_fingerprint(staged.episode_path)
             if self._is_http_url and not interrupted and self.episode_path.is_file():
+                # split_into_chunks() retires the exports before it repairs a
+                # damaged chunk set, so prepare that replacement in staging.
                 if (
                     self.episode_path.stat().st_size
                     == staged.episode_path.stat().st_size
                     and self._content_fingerprint(self.episode_path) == fingerprint
+                    and (
+                        not self.chunks_manifest_path.exists()
+                        or self._load_chunk_manifest() is not None
+                    )
                 ):
                     self.make_sure_audio_file_is_resampled()
                     return self.split_into_chunks()

@@ -695,3 +695,25 @@ def test_normal_restart_after_source_moved(audio, cached_url, mock_http, monkeyp
     assert seen == [audio.url, audio.url]
     assert backend.calls[0].read_bytes() == b"new"
     assert paths["plain text"].read_text() == "after"
+
+
+def test_refresh_with_damaged_chunks_keeps_exports_until_prepared(
+    audio, cached_url, mock_http
+):
+    from podcast_transcript import transcribe
+
+    backend, paths, resample = cached_url
+    routes, _ = mock_http
+    before = {path: path.read_bytes() for path in paths.values()}
+    (audio.episode_chunks_dir / "chunk_000.mp3").unlink()
+    working, resample.side_effect = resample.side_effect, RuntimeError("no space")
+    routes[audio.url] = httpx.Response(200, content=b"old")
+    with pytest.raises(RuntimeError, match="no space"):
+        transcribe(audio.url, backend, refresh_source=True)
+    assert {path: path.read_bytes() for path in paths.values()} == before
+
+    resample.side_effect = working
+    routes[audio.url] = httpx.Response(200, content=b"old")
+    transcribe(audio.url, backend, refresh_source=True)
+    assert len(backend.calls) == 1
+    assert paths["plain text"].read_text() == "after"

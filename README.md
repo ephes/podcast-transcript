@@ -238,8 +238,8 @@ transcribe --refresh-source https://example.org/episode.mp3
 This transcription option accepts HTTP(S) sources only. Under the episode lock, it downloads
 into private staging with the same limits. If the cached and downloaded bytes match by
 SHA-256, normal cache reuse applies, including the usual settings checks. A change, even at
-the same length, replaces the audio and retires all current transcripts only after resampling
-and chunk preparation succeed. Allow space for both copies. If download or preparation fails,
+the same length, or a damaged set of cached chunks replaces the audio and retires all current
+transcripts only after resampling and chunk preparation succeed. Allow space for both copies. If download or preparation fails,
 the previous exports remain readable. Retry with `--refresh-source` to fetch again.
 
 During replacement, `source.json` records a pending refresh until the complete audio and
