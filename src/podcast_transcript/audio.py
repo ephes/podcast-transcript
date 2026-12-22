@@ -428,7 +428,7 @@ class Audio(EpisodePaths):
         )
         if not self.resampled_episode_path.exists():
             resample_audio(self.episode_path, self.resampled_episode_path)
-            self._warn_if_source_was_cut_short()
+        self._warn_if_source_was_cut_short()
         if self.resampled_episode_path.stat().st_size >= RESAMPLED_MAX_BYTES:
             raise RuntimeError("Resampled audio reached output byte limit (2 GiB).")
 

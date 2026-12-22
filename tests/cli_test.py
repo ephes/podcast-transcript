@@ -245,7 +245,7 @@ def test_cli_successful_backend_dispatch(
         assert backend.prompt == ("CLI vocabulary" if custom else "podcast-transcript")
         assert metadata["prompt"] == backend.prompt
         if selected == "whisper-cpp":
-            assert backend.processors == (7 if custom else 4)
+            assert backend.processors == (7 if custom else 1)
             assert (
                 backend.model_path
                 == settings.whisper_cpp_models_dir / backend.model_name
@@ -339,7 +339,7 @@ def test_whisper_constructor_requires_positive_integer(value):
         WhisperCpp(processors=value)
 
 
-@pytest.mark.parametrize("args,expected", [([], 4), (["--processors", "1"], 1)])
+@pytest.mark.parametrize("args,expected", [([], 1), (["--processors", "4"], 4)])
 def test_processor_count_reaches_whisper_argv(
     whisper_files, mocker, monkeypatch, tmp_path, args, expected
 ):

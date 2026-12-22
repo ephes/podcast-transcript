@@ -12,6 +12,7 @@ from . import check_whisper_tools, display_path, effective_settings
 from .config import (
     CONFIGURATION_KEYS,
     DEFAULT_MODELS,
+    DEFAULT_PROCESSORS,
     Settings,
     check_ffmpeg,
     storage_roots,
@@ -122,7 +123,7 @@ def show_config(args: argparse.Namespace) -> int:
             return 1
     if backend == "whisper-cpp":
         print(
-            f"processors = {args.processors or 4} ({'flag' if args.processors else 'default'})"
+            f"processors = {args.processors or DEFAULT_PROCESSORS} ({'flag' if args.processors else 'default'})"
         )
     try:
         check_ffmpeg()

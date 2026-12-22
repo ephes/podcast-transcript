@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from podcast_transcript import audio, dote_export, single_track
+from podcast_transcript import audio, backends, dote_export, single_track
 from single_track_test import RecordingBackend
 
 STAGES = single_track.STAGING_PREFIXES
@@ -1231,3 +1231,142 @@ def test_failing_file_check_does_not_pass_for_a_missing_file(
     assert json.loads((recovery / "cache.json").read_text())["model"] == "old"
     single_track.restore_last_success(store.url)
     assert current_files(store, previous) == previous
+
+
+def test_replacement_failure_keeps_generation_without_its_plain_text(
+    episode, monkeypatch
+):
+    # podcast-pipeline deletes the cached plain text before every run.
+    store, previous = episode
+    store.output_path(".txt").unlink()
+    replacement = RecordingBackend("new", "new transcript")
+    infer = replacement.transcribe
+
+    def fail(chunk, target):
+        raise RuntimeError("synthetic failure")
+
+    monkeypatch.setattr(replacement, "transcribe", fail)
+    with pytest.raises(RuntimeError, match="synthetic failure"):
+        single_track.transcribe(store.url, replacement)
+    assert all(
+        (store.podcast_dir / p).read_bytes() == data for p, data in previous.items()
+    )
+    store.output_path(".txt").unlink()
+    old = RecordingBackend("old", "unused")
+    single_track.transcribe(store.url, old)
+    assert old.calls == []
+
+    store.output_path(".txt").unlink()
+    monkeypatch.setattr(replacement, "transcribe", infer)
+    paths = single_track.transcribe(store.url, replacement)
+    assert paths["plain text"].read_text() == "new transcript\nnew transcript"
+    single_track.restore_last_success(store.url)
+    assert all(
+        (store.podcast_dir / p).read_bytes() == data for p, data in previous.items()
+    )
+
+
+def test_unwritable_missing_export_keeps_the_generation(episode, monkeypatch):
+    store, previous = episode
+    text = store.output_path(".txt")
+    text.unlink()
+
+    def fail(*args):
+        raise OSError("synthetic full disk")
+
+    monkeypatch.setattr(single_track, "_write_plaintext", fail)
+    replacement = RecordingBackend("new", "new transcript")
+    with pytest.raises(OSError, match="synthetic full disk"):
+        single_track.transcribe(store.url, replacement)
+    assert replacement.calls == []
+    assert all(
+        (store.podcast_dir / p).read_bytes() == data
+        for p, data in previous.items()
+        if store.podcast_dir / p != text
+    )
+
+
+@pytest.mark.parametrize("problem", ["unreadable", "invalid", "too-long"])
+def test_missing_export_without_usable_dote_stops_before_changes(
+    episode, monkeypatch, problem
+):
+    import os
+
+    store, previous = episode
+    store.output_path(".txt").unlink()
+    dote = store.output_path(".dote.json")
+    if problem == "invalid":
+        dote.write_text("edited, but no longer JSON")
+    before = {
+        path: path.read_bytes()
+        for path in (store.podcast_dir / name for name in previous)
+        if path.exists()
+    }
+    replacement = RecordingBackend("new", "new transcript")
+    with monkeypatch.context() as patch:
+        if problem == "unreadable":
+            open_file = os.open
+
+            def failing(path, *args, **kwargs):
+                if path == dote:
+                    raise OSError("synthetic open failure")
+                return open_file(path, *args, **kwargs)
+
+            patch.setattr(os, "open", failing)
+        elif problem == "too-long":
+            patch.setattr(single_track, "COMBINED_MAX_LINES", 1)
+        with pytest.raises(ValueError, match="Correct or remove the cached"):
+            single_track.transcribe(store.url, replacement)
+    assert replacement.calls == []
+    assert {path: path.read_bytes() for path in before} == before
+
+    # Following the advice gives the episode up and transcribes it again.
+    dote.unlink()
+    paths = single_track.transcribe(store.url, replacement)
+    assert paths["plain text"].read_text() == "new transcript\nnew transcript"
+
+
+def test_processor_count_replaces_older_whisper_transcripts(
+    episode, monkeypatch, tmp_path
+):
+    store, _ = episode
+    model = tmp_path / "model.bin"
+    model.write_bytes(b"synthetic model")
+    calls = []
+
+    def infer(self, chunk, target):
+        calls.append(self.processors)
+        if fail:
+            raise RuntimeError("synthetic failure")
+        text = f"{self.processors} parts"
+        target.write_text(
+            json.dumps({"segments": [{"start": 0, "end": 1, "text": text}]})
+        )
+
+    monkeypatch.setattr(backends.WhisperCpp, "transcribe", infer)
+    fail = False
+    text = store.output_path(".txt")
+    single_track.transcribe(
+        store.url, backends.WhisperCpp(model_name=str(model), processors=4)
+    )
+    # Caches from before the count was recorded do not name it.
+    legacy = json.loads(store.cache_metadata_path.read_text())
+    assert legacy.pop("processors") == 4
+    store.cache_metadata_path.write_text(json.dumps(legacy))
+    calls.clear()
+
+    fail = True
+    backend = backends.WhisperCpp(model_name=str(model))
+    with pytest.raises(RuntimeError, match="synthetic failure"):
+        single_track.transcribe(store.url, backend)
+    assert text.read_text() == "4 parts\n4 parts"
+    assert json.loads(store.cache_metadata_path.read_text()) == legacy
+
+    fail = False
+    calls.clear()
+    for _ in range(2):
+        single_track.transcribe(store.url, backend)
+    assert calls == [1, 1]
+    assert text.read_text() == "1 parts\n1 parts"
+    kept = store.podcast_dir / ".previous-transcripts" / text.name
+    assert kept.read_text() == "4 parts\n4 parts"

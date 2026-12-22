@@ -1437,7 +1437,12 @@ def test_cached_chunks_are_checked_before_backend(mocker, audio, duration, count
             transcribe(audio.url, backend)
         assert not backend.calls
         assert audio.output_path(".txt").read_text() == "previous"
-    assert [call.args[0][-1] for call in probe.call_args_list] == chunks
+    # The source and its conversion are compared on every run.
+    assert [call.args[0][-1] for call in probe.call_args_list] == [
+        audio.episode_path,
+        audio.resampled_episode_path,
+        *chunks,
+    ]
 
 
 @pytest.mark.parametrize("local_source", [False, True])
@@ -1506,6 +1511,7 @@ def test_preparation_probe_is_not_reused_for_replaced_chunk(mocker, audio):
         transcribe(audio.url, backend)
     assert not backend.calls
     assert [call.args[0].name for call in probe.call_args_list] == [
+        audio.episode_path.name,
         audio.resampled_episode_path.name,
         "chunk_000.mp3",
     ]

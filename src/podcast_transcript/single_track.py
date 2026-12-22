@@ -197,6 +197,8 @@ def _backend_settings_metadata(backend: TranscriptionBackend) -> dict:
         "language": getattr(backend, "language", None),
         "prompt": getattr(backend, "prompt", None),
     }
+    if isinstance(backend, WhisperCpp):
+        metadata["processors"] = backend.processors
     if isinstance(backend, MLX):
         metadata["word_timestamps"] = backend.word_timestamps
     if isinstance(backend, Voxhelm):
@@ -958,6 +960,40 @@ def _remove_abandoned_staging(
     return resumable
 
 
+def _load_combined_cues(audio: Audio) -> tuple[_ExportCue, ...]:
+    try:
+        return _load_export_cues(
+            audio.output_path(".dote.json"), max_lines=COMBINED_MAX_LINES
+        )
+    except ValueError as exc:
+        raise ValueError(
+            f"{exc} Correct or remove the cached combined DOTe and rerun."
+        ) from None
+
+
+def _restore_missing_exports(audio: Audio) -> None:
+    """Derive deleted exports again, so that the rest of their generation is kept.
+
+    Only a missing DOTe leaves them missing. Any other problem stops the run, as
+    with unchanged settings, instead of giving up the generation. Exports that
+    older versions did not write yet are not needed.
+    """
+    missing = [
+        (path, write)
+        for path, write in _derived_exports(audio)
+        if not path.name.endswith(LATER_TRANSCRIPT_OUTPUT_SUFFIXES)
+        and _is_missing(path)
+    ]
+    if not missing:
+        return
+    try:
+        cues = _load_combined_cues(audio)
+    except FileNotFoundError:
+        return
+    for path, write in missing:
+        write(cues, path)
+
+
 def _current_generation_readable(audio: Audio) -> bool:
     """Whether the published generation can be kept until its replacement is ready."""
     budget = TranscriptWorkBudget()
@@ -1016,21 +1052,19 @@ def _transcribe_locked(audio: Audio, backend: TranscriptionBackend) -> dict[str,
     # replacement can be told apart from leftovers.
     stage = _remove_abandoned_staging(audio, metadata=metadata, published=cached)
     preserve_current = False
-    if (
-        isinstance(cached, dict)
-        and cached != metadata
-        and all(
+    if isinstance(cached, dict) and cached != metadata:
+        _restore_missing_exports(audio)
+        if all(
             audio.output_path(suffix).is_file()
             for suffix in TRANSCRIPT_OUTPUT_SUFFIXES
             if suffix not in LATER_TRANSCRIPT_OUTPUT_SUFFIXES
-        )
-    ):
-        try:
-            preserve_current = _current_generation_readable(audio)
-        except TranscriptWorkBudgetError as exc:
-            raise TranscriptWorkBudgetError(
-                f"{exc} Readability check refused; previous transcripts were preserved."
-            ) from None
+        ):
+            try:
+                preserve_current = _current_generation_readable(audio)
+            except TranscriptWorkBudgetError as exc:
+                raise TranscriptWorkBudgetError(
+                    f"{exc} Readability check refused; previous transcripts were preserved."
+                ) from None
 
     # Without complete current transcripts, an unfinished replacement still goes
     # on in its stage, e.g. after its publication was interrupted.
@@ -1348,12 +1382,7 @@ def _transcribe_prepared(
         if not pending_receipts and path.exists():
             continue
         if cues is None:
-            try:
-                cues = _load_export_cues(dote_path, max_lines=COMBINED_MAX_LINES)
-            except ValueError as exc:
-                raise ValueError(
-                    f"{exc} Correct or remove the cached combined DOTe and rerun."
-                ) from None
+            cues = _load_combined_cues(audio)
         write(cues, path)
     # A failed or interrupted export leaves a missing receipt, so the next
     # run refreshes all formats even if the new DOTe was already written.

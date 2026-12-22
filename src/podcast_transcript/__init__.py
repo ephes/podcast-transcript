@@ -121,12 +121,13 @@ def whisper_cpp_from_settings_and_args(
     my_settings: Settings, args: argparse.Namespace
 ) -> backends.WhisperCpp:
     from . import backends
+    from .config import DEFAULT_PROCESSORS
 
     backend = backends.WhisperCpp(
         model_name=my_settings.transcript_model_name,
         language=my_settings.transcript_language,
         prompt=my_settings.transcript_prompt,
-        processors=4 if args.processors is None else args.processors,
+        processors=DEFAULT_PROCESSORS if args.processors is None else args.processors,
     )
     check_whisper_tools(backend.model_path)
     return backend
@@ -323,9 +324,10 @@ def transcribe_cli():
         "--processors",
         type=positive_processors,
         help=(
-            "Positive integer number of processors for whisper-cpp based local transcription. "
-            "Defaults to 4. Only applicable when using whisper-cpp backend. When whisper-cpp "
-            "uses the GPU instead of the CPU, this argument is also ignored."
+            "Positive integer number of parts whisper-cpp cuts the audio into and transcribes "
+            "at the same time, on the CPU or the GPU (default 1). Higher values are faster "
+            "but often produce wrong or invented text at the cuts. Only applies to the "
+            "whisper-cpp backend."
         ),
     )
     args = parser.parse_args()

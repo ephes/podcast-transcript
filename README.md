@@ -301,11 +301,13 @@ Before accessing the source, whisper-cpp checks for `whisper-cli` on PATH and a 
 model file. Relative model paths resolve from `TRANSCRIPT_HOME/whisper-cpp-models/`;
 an absolute path selects the file directly. Local restore needs no media tools.
 
-`--processors` accepts a positive integer (1 or greater, default 4), with no upper cap.
+`--processors` accepts a positive integer (1 or greater, default 1), with no upper cap.
+With a value above 1, whisper-cpp cuts the audio into that many parts and transcribes them at the
+same time, on the CPU as well as on the GPU. This is faster and needs more memory, but the text at
+the cuts is often wrong or invented, and a part that fails can be missing without an error.
 Invalid values fail at argument parsing before backend construction or audio preparation.
-Other backends print a warning when you supply `--processors`.
-The count applies to whisper-cpp CPU processing; GPU processing ignores it. The public
-`WhisperCpp` constructor enforces the same positive-integer requirement.
+Other backends print a warning when you supply `--processors`. The public
+`WhisperCpp` constructor has the same default and positive-integer requirement.
 
 Progress lines on stdout show printable paths literally, including brackets and emoji shortcodes.
 Use `--quiet` to suppress progress while keeping output paths, completion messages and diagnostics.
@@ -502,18 +504,21 @@ to restore it, even if copied audio is cached.
 
 Each step caches its result as a file in that directory and is skipped on later runs if the file
 exists. The directory also holds a `cache.json` that records the backend, model, language and prompt
-used for the transcripts. If you re-run with different settings (for example `--backend groq` after
+used for the transcripts, for whisper-cpp also the `--processors` count. If you re-run with different settings (for example `--backend groq` after
 `whisper-cpp`, or another `TRANSCRIPT_MODEL_NAME`), replacement chunk transcripts and all four exports are generated in private staging while the
 last complete generation remains available under its original `cache.json`. Failed inference,
 validation or export leaves those previous files unchanged. The chunks finished before a failure stay
 in their `.replacement-*` staging directory: a retry with the same settings and prepared audio
 transcribes only the missing chunks and creates all exports again. Runs with other settings neither
 use nor remove them;
-returning to the old settings can still reuse the old complete generation. A replacement whose
+returning to the old settings can still reuse the old complete generation. If exports of the old
+generation were deleted, they are first derived again from its DOTe file; if that file cannot be used,
+the run stops and asks you to correct or remove it. Removing it gives the old generation up: the next
+run with new settings deletes the remaining old transcripts before it transcribes. A replacement whose
 publication was interrupted continues from its staging as well. To start over instead, for example
 because a staged chunk was damaged, delete the episode's `.replacement-*` directories while no
 invocation is active. If the published
-generation is unreadable (for example a corrupt or hand-edited DOTe export), it is not retained:
+generation has all its exports but is unreadable (for example a corrupt or hand-edited DOTe export), it is not retained:
 the new settings replace it in place, as for an incomplete generation. Staging directories
 (`.replacement-*`, `.backup-*`) created by new runs carry a small `.stage-owner.json` manifest
 binding the episode, directory name and filesystem identity. Once the audio is prepared, the next run reclaims only stages
@@ -533,7 +538,9 @@ refused before inference or transcript retirement, even if backend settings chan
 previous complete outputs remain available. Restore the original prepared bytes or move
 the episode directory aside and rerun to build a fresh cache. Older transcript metadata
 without chunk digests retranscribes once, keeping readable complete outputs until the
-replacement succeeds. The existing chunk-name manifest format remains compatible.
+replacement succeeds. The same applies to whisper-cpp transcripts whose `cache.json` does not
+record the `--processors` count: earlier versions used 4 by default.
+The existing chunk-name manifest format remains compatible.
 Prepared audio is reused. Steps only move their output into place after they succeeded, so a failed download, ffmpeg
 run or transcription raises an error and is retried on the next run. Chunked transcripts are combined
 using each chunk's audio duration, so timestamps stay aligned for episodes longer than 2 hours.
@@ -905,8 +912,8 @@ without a completion manifest. For a limit error, provide shorter source files a
 Cached chunks with zero bytes or exceeding the byte limit are rebuilt automatically. Short
 files with positive size and duration within both limits use a symlink without re-encoding.
 When ffmpeg converts a damaged or incomplete source, it can skip the unreadable part and still exit
-successfully. After converting a source, the CLI therefore compares the duration the file declares
-with the converted one and prints a warning on stderr if more than 5 seconds are missing. The
+successfully. Every transcription therefore compares the duration the source declares
+with the converted one, also when the converted audio is cached, and prints a warning on stderr if more than 5 seconds are missing. The
 transcript then covers only the converted part; replace the source file and rerun. This is only a warning because some
 files declare no duration or an estimated one. A cut WAV file declares its shortened duration and
 is not detected.

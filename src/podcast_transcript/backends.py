@@ -26,7 +26,7 @@ import httpx
 
 from .progress import print_progress
 
-from .config import DEFAULT_MODELS, private_mkdir, settings
+from .config import DEFAULT_MODELS, DEFAULT_PROCESSORS, private_mkdir, settings
 from .input_admission import file_generation
 from .transcript_validation import parse_dote_timecode, validate_whisper_transcript
 from .safe_io import (
@@ -516,7 +516,7 @@ class WhisperCpp:
         model_name: str | None = None,
         language: str | None = None,
         prompt: str | None = None,
-        processors: int = 4,
+        processors: int = DEFAULT_PROCESSORS,
     ):
         if (
             isinstance(processors, bool)

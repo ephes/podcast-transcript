@@ -721,7 +721,7 @@ def test_refresh_with_damaged_chunks_keeps_exports_until_prepared(
     assert paths["plain text"].read_text() == "after"
 
 
-def test_truncated_source_is_reported_after_conversion(tmp_path, caplog):
+def test_truncated_source_is_reported_on_every_run(tmp_path, caplog):
     source = tmp_path / "episode.flac"
     subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=60", source],
@@ -733,12 +733,15 @@ def test_truncated_source_is_reported_after_conversion(tmp_path, caplog):
     assert not caplog.records
 
     source.write_bytes(complete[: len(complete) // 2])
-    store.prepare_audio_for_transcription()
+    # A run that reuses the converted audio must repeat the warning.
+    for _ in range(2):
+        caplog.clear()
+        store.prepare_audio_for_transcription()
 
-    [record] = caplog.records
-    assert record.levelname == "WARNING"
-    assert "source audio may be incomplete" in record.getMessage()
-    assert "60.0 seconds" in record.getMessage()
+        [record] = caplog.records
+        assert record.levelname == "WARNING"
+        assert "source audio may be incomplete" in record.getMessage()
+        assert "60.0 seconds" in record.getMessage()
 
 
 @pytest.mark.parametrize(

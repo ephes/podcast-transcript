@@ -15,6 +15,8 @@ from .directories import (
 )
 
 DOTENV_MAX_BYTES = 64 * 1024
+# whisper.cpp cuts the audio into this many separately transcribed parts.
+DEFAULT_PROCESSORS = 1
 DEFAULT_MODELS = {
     "groq": "whisper-large-v3",
     "mlx": "mlx-community/whisper-large-v3-mlx",
