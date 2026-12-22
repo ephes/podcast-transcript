@@ -186,6 +186,25 @@ def test_short_chunk_alias_refuses_replaced_resample_after_hashing(
         prepared_audio._prepared_audio_digest(audio)
 
 
+def test_short_chunk_check_past_the_deadline_is_refused(short_audio, monkeypatch):
+    audio, _ = short_audio
+    now = [0.0]
+    owned = type(audio)._is_owned_short_chunk_link
+
+    def slow_check(self, path, *, chunk_count):
+        result = owned(self, path, chunk_count=chunk_count)
+        checks.append(path)
+        if len(checks) == 2:  # The first check belongs to the chunk manifest.
+            now[0] = 3601.0
+        return result
+
+    checks = []
+    monkeypatch.setattr(prepared_audio, "monotonic", lambda: now[0])
+    monkeypatch.setattr(type(audio), "_is_owned_short_chunk_link", slow_check)
+    with pytest.raises(RuntimeError, match="hashing exceeded elapsed limit"):
+        prepared_audio._prepared_audio_digest(audio)
+
+
 def test_unhashable_prepared_audio_refuses_replacement_before_inference(
     episode, monkeypatch
 ):

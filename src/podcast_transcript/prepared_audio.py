@@ -89,6 +89,7 @@ def _prepared_audio_digest(audio: Audio) -> str:
             raise RuntimeError(
                 "Prepared audio changed before short chunk digest reuse."
             )
+        budget.check()
         record(chunk, resampled_digest)
     for wav in wavs:
         budget.check()

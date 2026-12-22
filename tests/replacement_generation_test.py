@@ -10,7 +10,6 @@ from podcast_transcript import (
     backends,
     dote_assembly,
     dote_export,
-    episode_paths,
     generations,
     safe_io,
     single_track,
@@ -501,8 +500,8 @@ def test_restore_requires_prepared_audio_byte_provenance(episode, monkeypatch, c
 
 def test_generation_and_restore_receipts_follow_output_inventory(episode, monkeypatch):
     store, previous = episode
-    suffixes = tuple(reversed(episode_paths.TRANSCRIPT_OUTPUT_SUFFIXES))
-    monkeypatch.setattr(episode_paths, "TRANSCRIPT_OUTPUT_SUFFIXES", suffixes)
+    suffixes = tuple(reversed(generations.TRANSCRIPT_OUTPUT_SUFFIXES))
+    monkeypatch.setattr(generations, "TRANSCRIPT_OUTPUT_SUFFIXES", suffixes)
     monkeypatch.setattr(audio, "TRANSCRIPT_OUTPUT_SUFFIXES", suffixes)
     expected = {
         "DOTe": store.output_path(".dote.json"),
@@ -520,9 +519,9 @@ def test_generation_and_restore_receipts_follow_output_inventory(episode, monkey
     assert restored == expected
     for receipt in (generated, restored):
         assert len(receipt) == len(set(receipt.values())) == len(suffixes)
-        assert set(receipt.values()) == {
+        assert list(receipt.values()) == [
             store.output_path(suffix) for suffix in suffixes
-        }
+        ]
     assert all(
         path.read_bytes() == previous[path.relative_to(store.podcast_dir)]
         for path in restored.values()
