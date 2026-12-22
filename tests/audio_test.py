@@ -1,4 +1,6 @@
 import json
+import shutil
+import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -717,3 +719,49 @@ def test_refresh_with_damaged_chunks_keeps_exports_until_prepared(
     transcribe(audio.url, backend, refresh_source=True)
     assert len(backend.calls) == 1
     assert paths["plain text"].read_text() == "after"
+
+
+def test_truncated_source_is_reported_after_conversion(tmp_path, caplog):
+    source = tmp_path / "episode.flac"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=60", source],
+        check=True,
+    )
+    complete = source.read_bytes()
+    store = audio_module.Audio(base_dir=tmp_path / "cache", url=str(source))
+    store.prepare_audio_for_transcription()
+    assert not caplog.records
+
+    source.write_bytes(complete[: len(complete) // 2])
+    store.prepare_audio_for_transcription()
+
+    [record] = caplog.records
+    assert record.levelname == "WARNING"
+    assert "source audio may be incomplete" in record.getMessage()
+    assert "60.0 seconds" in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    "source, converted, warns",
+    [
+        (600.0, 594.0, True),
+        (600.0, 595.0, False),
+        (600.0, 700.0, False),
+        (None, 300.0, False),
+    ],
+)
+def test_source_duration_comparison(
+    audio, monkeypatch, caplog, source, converted, warns
+):
+    def duration(path):
+        value = source if path == audio.episode_path else converted
+        if value is None:
+            raise RuntimeError("ffprobe returned invalid duration metadata")
+        return value
+
+    audio.episode_chunks_dir.mkdir(parents=True)
+    audio.episode_path.write_bytes(b"synthetic source")
+    monkeypatch.setattr(audio_module, "resample_audio", shutil.copyfile)
+    monkeypatch.setattr(audio_module, "get_audio_duration", duration)
+    audio.make_sure_audio_file_is_resampled()
+    assert bool(caplog.records) == warns

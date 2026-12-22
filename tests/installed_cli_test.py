@@ -4,9 +4,12 @@ from importlib.metadata import version
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import textwrap
+import time
+import wave
 
 import pytest
 
@@ -90,6 +93,105 @@ def test_sigint_during_transcription(tmp_path, release_failed):
         "Could not release the episode cache lock." in result.stderr
     ) == release_failed
     assert "Traceback" not in result.stdout + result.stderr
+
+
+@pytest.fixture
+def running_whisper(tmp_path):
+    """Start the real CLI and wait until its synthetic whisper-cli is running."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    pid_file = tmp_path / "whisper.pid"
+    whisper = tools / "whisper-cli"
+    whisper.write_text(
+        f'#!/bin/sh\necho $$ > "{pid_file}.new"\n'
+        f'mv "{pid_file}.new" "{pid_file}"\nexec sleep 60\n'
+    )
+    whisper.chmod(0o700)
+    model = tmp_path / "home" / "whisper-cpp-models" / "ggml-large-v3.bin"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"synthetic model")
+    (tmp_path / "tmp").mkdir()
+    source = tmp_path / "episode.wav"
+    with wave.open(str(source), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\0\0" * 16000)
+    processes = []
+
+    def start(prefix=""):
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                f"{prefix}\nfrom podcast_transcript import transcribe_cli\ntranscribe_cli()",
+                "--backend",
+                "whisper-cpp",
+                str(source),
+            ],
+            env={
+                **os.environ,
+                "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+                "TMPDIR": str(tmp_path / "tmp"),
+                "TRANSCRIPT_HOME": str(tmp_path / "home"),
+                "TRANSCRIPT_DIR": str(tmp_path / "cache"),
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        processes.append(process)
+        deadline = time.monotonic() + 30
+        while not pid_file.exists():
+            assert process.poll() is None, process.communicate()
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        return process, int(pid_file.read_text())
+
+    yield start
+    for process in processes:
+        process.kill()
+        process.communicate()
+    if pid_file.exists():
+        try:
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_termination_stops_inference_and_removes_staging(
+    running_whisper, tmp_path, name
+):
+    process, whisper = running_whisper()
+    number = getattr(signal, name)
+
+    process.send_signal(number)
+    _, stderr = process.communicate(timeout=20)
+
+    # The child is reaped before the CLI exits, so its PID no longer exists.
+    with pytest.raises(ProcessLookupError):
+        os.kill(whisper, 0)
+    assert process.returncode == 128 + number
+    assert "Aborted." in stderr
+    assert "Traceback" not in stderr
+    assert not list((tmp_path / "cache").rglob(".output-*"))
+    assert not list((tmp_path / "tmp").iterdir())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_ignored_hangup_stays_ignored(running_whisper):
+    # nohup starts the command with SIGHUP ignored.
+    process, whisper = running_whisper(
+        "import signal; signal.signal(signal.SIGHUP, signal.SIG_IGN)"
+    )
+    process.send_signal(signal.SIGHUP)
+    with pytest.raises(subprocess.TimeoutExpired):
+        process.wait(timeout=1)
+    os.kill(whisper, 0)
+    process.send_signal(signal.SIGTERM)
+    process.communicate(timeout=20)
+    assert process.returncode == 128 + signal.SIGTERM
 
 
 def test_invalid_configured_backend_precedes_media_checks(tmp_path):

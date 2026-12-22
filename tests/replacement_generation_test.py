@@ -7,6 +7,8 @@ import pytest
 from podcast_transcript import audio, dote_export, single_track
 from single_track_test import RecordingBackend
 
+STAGES = single_track.STAGING_PREFIXES
+
 
 @pytest.mark.parametrize("change", ["prompt", "model", "backend"])
 @pytest.mark.parametrize("failure", ["inference", "invalid", "interrupt", "export"])
@@ -50,7 +52,10 @@ def test_replacement_failure_leaves_previous_generation_current(
     assert all(
         (store.podcast_dir / p).read_bytes() == data for p, data in previous.items()
     )
-    assert not list(store.podcast_dir.glob(".replacement-*"))
+    # Only the finished chunks wait for a retry.
+    [stage] = store.podcast_dir.glob(".replacement-*")
+    assert (stage / "chunks" / "chunk_000.json").is_file()
+    assert (stage / "chunks" / "chunk_001.json").exists() == (failure == "export")
     # Returning to the previous backend uses the unchanged complete generation.
     old = RecordingBackend("old", "unused")
     single_track.transcribe(store.url, old)
@@ -331,8 +336,10 @@ def test_failed_restore_keeps_backup_and_retires_marker(episode, monkeypatch):
     copy = single_track.copy_file_atomic
     calls = []
 
+    newer = current_files(store, previous)
+
     def fail(source, target, **kwargs):
-        if not any(part.startswith(".replacement-") for part in target.parts):
+        if not any(part.startswith(STAGES) for part in target.parts):
             calls.append(target)
             if len(calls) == 2:
                 raise OSError("synthetic restore failure")
@@ -345,10 +352,10 @@ def test_failed_restore_keeps_backup_and_retires_marker(episode, monkeypatch):
     recovery = store.podcast_dir / ".previous-transcripts"
     assert all((recovery / p).read_bytes() == data for p, data in previous.items())
     monkeypatch.setattr(single_track, "copy_file_atomic", copy)
-    single_track.restore_last_success(store.url)
-    assert all(
-        (store.podcast_dir / p).read_bytes() == data for p, data in previous.items()
-    )
+    # The retry still restores the older transcripts and keeps the newer ones.
+    for expected in (previous, newer):
+        single_track.restore_last_success(store.url)
+        assert current_files(store, previous) == expected
 
 
 def test_failed_new_backup_preserves_previous_recovery(episode, monkeypatch):
@@ -382,7 +389,7 @@ def test_restore_shares_episode_lock_and_publishes_metadata_last(episode, monkey
     copies = []
 
     def record(source, target, **kwargs):
-        if not any(part.startswith(".replacement-") for part in target.parts):
+        if not any(part.startswith(STAGES) for part in target.parts):
             assert not store.cache_metadata_path.exists()
             copies.append(target)
         copy(source, target, **kwargs)
@@ -617,10 +624,14 @@ def test_restore_regenerates_derivatives_from_admitted_dote(
             (store.podcast_dir / path).read_bytes() == data
             for path, data in previous.items()
         )
+        # Its exports differ from the published ones, so this copy is kept aside.
+        evidence = {
+            next(store.podcast_dir.glob(".previous-transcripts-*"))
+            / path.relative_to(recovery): data
+            for path, data in evidence.items()
+        }
 
-    assert {
-        path: path.read_bytes() for path in recovery.rglob("*") if path.is_file()
-    } == evidence
+    assert {path: path.read_bytes() for path in evidence} == evidence
     assert not list(store.podcast_dir.glob(".replacement-*"))
 
 
@@ -660,6 +671,7 @@ def test_restore_admits_native_whisper_before_publication(episode, seek):
         assert {
             path: (store.podcast_dir / path).read_bytes() for path in previous
         } == previous
+        return
 
     assert {
         path: path.read_bytes() for path in recovery.rglob("*") if path.is_file()
@@ -722,8 +734,12 @@ def test_restore_of_backup_without_srt_publishes_generated_srt(episode):
         for path, data in previous.items()
     )
     assert json.loads(store.cache_metadata_path.read_text())["model"] == "old"
+    # The copy without SRT differs from the published files and is kept aside.
+    [kept] = store.podcast_dir.glob(".previous-transcripts-*")
     assert {
-        path: path.read_bytes() for path in recovery.rglob("*") if path.is_file()
+        recovery / path.relative_to(kept): path.read_bytes()
+        for path in kept.rglob("*")
+        if path.is_file()
     } == evidence
 
 
@@ -775,7 +791,6 @@ def test_replacement_requires_srt_in_the_new_generation(episode, monkeypatch):
         (store.podcast_dir / path).read_bytes() == data
         for path, data in previous.items()
     )
-    assert not list(store.podcast_dir.glob(".replacement-*"))
 
 
 def test_oversized_settings_are_refused_before_audio_preparation(episode, monkeypatch):
@@ -848,3 +863,371 @@ def test_preflight_covers_configured_voxhelm_service_url(episode, monkeypatch):
         (store.podcast_dir / path).read_bytes() == data
         for path, data in previous.items()
     )
+
+
+class FailingBackend(RecordingBackend):
+    """Fail on the last of the two synthetic chunks until told otherwise."""
+
+    fail = True
+
+    def transcribe(self, audio_file, transcript_path):
+        if self.fail and audio_file.name == "chunk_001.mp3":
+            self.calls.append(audio_file)
+            raise RuntimeError("synthetic rate limit")
+        super().transcribe(audio_file, transcript_path)
+
+
+def called(backend):
+    names = [path.name for path in backend.calls]
+    backend.calls.clear()
+    return names
+
+
+def current_files(store, previous):
+    return {path: (store.podcast_dir / path).read_bytes() for path in previous}
+
+
+def test_replacement_retry_transcribes_only_missing_chunks(episode):
+    store, previous = episode
+    backend = FailingBackend("new", "new")
+    for expected in (["chunk_000.mp3", "chunk_001.mp3"], ["chunk_001.mp3"]):
+        with pytest.raises(RuntimeError, match="synthetic rate limit"):
+            single_track.transcribe(store.url, backend)
+        assert called(backend) == expected
+        assert current_files(store, previous) == previous
+
+    # Using the published settings meanwhile keeps the finished work.
+    published = RecordingBackend("old", "unused")
+    single_track.transcribe(store.url, published)
+    assert called(published) == []
+
+    # Another replacement can neither use nor discard it.
+    other = RecordingBackend("other", "other")
+    single_track.transcribe(store.url, other)
+    assert called(other) == ["chunk_000.mp3", "chunk_001.mp3"]
+
+    backend.fail = False
+    paths = single_track.transcribe(store.url, backend)
+    assert called(backend) == ["chunk_001.mp3"]
+    assert paths["plain text"].read_text() == "new\nnew"
+    assert json.loads(store.cache_metadata_path.read_text())["model"] == "new"
+    assert not list(store.podcast_dir.glob(".replacement-*"))
+    recovery = store.podcast_dir / ".previous-transcripts"
+    assert json.loads((recovery / "cache.json").read_text())["model"] == "other"
+
+
+def test_replacement_without_a_finished_chunk_leaves_no_staging(episode, monkeypatch):
+    store, previous = episode
+    backend = RecordingBackend("new", "new")
+
+    def fail(chunk, target):
+        raise RuntimeError("synthetic failure")
+
+    monkeypatch.setattr(backend, "transcribe", fail)
+    with pytest.raises(RuntimeError, match="synthetic failure"):
+        single_track.transcribe(store.url, backend)
+    assert not list(store.podcast_dir.glob(".replacement-*"))
+    assert current_files(store, previous) == previous
+
+
+def test_resumed_replacement_rebuilds_everything_but_raw_chunks(episode, monkeypatch):
+    store, _ = episode
+    backend = RecordingBackend("new", "new")
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            single_track,
+            "_promote_transcripts",
+            lambda *a: (_ for _ in ()).throw(OSError("synthetic full disk")),
+        )
+        with pytest.raises(OSError, match="synthetic full disk"):
+            single_track.transcribe(store.url, backend)
+    called(backend)
+    [stage] = store.podcast_dir.glob(".replacement-*")
+    (stage / store.output_path(".txt").name).write_text("edited")
+    (stage / "chunks" / "chunk_999.json").write_text("{}")
+
+    paths = single_track.transcribe(store.url, backend)
+
+    assert called(backend) == []
+    assert paths["plain text"].read_text() == "new\nnew"
+    assert not (store.episode_chunks_dir / "chunk_999.json").exists()
+    assert not stage.exists()
+
+
+def test_finished_chunks_of_changed_audio_are_not_reused(episode, monkeypatch):
+    store, _ = episode
+    backend = FailingBackend("new", "new")
+    with pytest.raises(RuntimeError, match="synthetic rate limit"):
+        single_track.transcribe(store.url, backend)
+    called(backend)
+
+    prepare = audio.Audio.prepare_audio_for_transcription
+
+    def changed(self):
+        chunks = prepare(self)
+        chunks[0].write_bytes(b"corrected audio")
+        self._remove_cached_transcripts()
+        return chunks
+
+    monkeypatch.setattr(audio.Audio, "prepare_audio_for_transcription", changed)
+    backend.fail = False
+    single_track.transcribe(store.url, backend)
+    assert called(backend) == ["chunk_000.mp3", "chunk_001.mp3"]
+    assert not list(store.podcast_dir.glob(".replacement-*"))
+
+
+def test_interrupted_publication_resumes_without_inference(episode, monkeypatch):
+    store, previous = episode
+    backend = RecordingBackend("new", "new")
+    copy = single_track.copy_file_atomic
+
+    def fail(source, target, **kwargs):
+        if target == store.output_path(".txt"):
+            raise OSError("synthetic full disk")
+        copy(source, target, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(single_track, "copy_file_atomic", fail)
+        with pytest.raises(OSError, match="synthetic full disk"):
+            single_track.transcribe(store.url, backend)
+    assert not store.cache_metadata_path.exists()
+    called(backend)
+
+    paths = single_track.transcribe(store.url, backend)
+
+    assert called(backend) == []
+    assert paths["plain text"].read_text() == "new\nnew"
+    # The partly published files never replace the complete recovery copy.
+    recovery = store.podcast_dir / ".previous-transcripts"
+    assert all((recovery / p).read_bytes() == data for p, data in previous.items())
+    single_track.restore_last_success(store.url)
+    assert current_files(store, previous) == previous
+
+
+def test_restore_twice_switches_between_both_generations(episode):
+    store, previous = episode
+    single_track.transcribe(store.url, RecordingBackend("new", "new"))
+    newer = current_files(store, previous)
+    assert newer != previous
+
+    for expected in (previous, newer, previous):
+        single_track.restore_last_success(store.url)
+        assert current_files(store, previous) == expected
+
+    assert {path.name for path in store.podcast_dir.glob(".*")} == {
+        ".previous-transcripts"
+    }
+
+
+def test_restore_refuses_before_changes_when_current_cannot_be_kept(
+    episode, monkeypatch
+):
+    store, previous = episode
+    single_track.transcribe(store.url, RecordingBackend("new", "new"))
+    before = {p: p.read_bytes() for p in store.podcast_dir.rglob("*") if p.is_file()}
+    copy = single_track.copy_file_atomic
+
+    def fail(source, target, **kwargs):
+        if any(part.startswith(".backup-") for part in target.parts):
+            raise OSError("synthetic full disk")
+        copy(source, target, **kwargs)
+
+    monkeypatch.setattr(single_track, "copy_file_atomic", fail)
+    with pytest.raises(OSError, match="synthetic full disk"):
+        single_track.restore_last_success(store.url)
+    assert {
+        p: p.read_bytes() for p in store.podcast_dir.rglob("*") if p.is_file()
+    } == before
+
+
+@pytest.mark.parametrize("rename", [1, 2])
+def test_interrupted_restore_keeps_both_generations(episode, monkeypatch, rename):
+    """Stop before each rename that puts the newer transcripts into recovery."""
+    store, previous = episode
+    single_track.transcribe(store.url, RecordingBackend("new", "new"))
+    newer = current_files(store, previous)
+    recovery = store.podcast_dir / ".previous-transcripts"
+    replace = single_track.os.replace
+    renames = []
+
+    def interrupt(source, target):
+        if recovery in (source, target):
+            renames.append(target)
+            if len(renames) == rename:
+                raise KeyboardInterrupt
+        replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(single_track.os, "replace", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            single_track.restore_last_success(store.url)
+    assert current_files(store, previous) == previous
+
+    # Neither a run in between nor its cleanup may drop the newer transcripts.
+    single_track.transcribe(store.url, RecordingBackend("old", "unused"))
+    seen = []
+    for _ in range(2):
+        single_track.restore_last_success(store.url)
+        seen.append(current_files(store, previous))
+    assert newer in seen and previous in seen
+
+
+def test_restore_keeps_edited_exports_of_the_recovery_copy(episode):
+    store, previous = episode
+    text = store.output_path(".txt")
+    text.write_text("corrected by hand")
+    single_track.transcribe(store.url, RecordingBackend("new", "new"))
+
+    single_track.restore_last_success(store.url)
+
+    # Restore derives every export from DOTe, so the edit is not published.
+    assert text.read_text() == "old transcript\nold transcript"
+    [kept] = store.podcast_dir.glob(".previous-transcripts-*")
+    assert (kept / text.name).read_text() == "corrected by hand"
+
+
+def test_restore_stops_when_current_transcripts_cannot_be_read(episode, monkeypatch):
+    import errno
+
+    store, previous = episode
+    single_track.transcribe(store.url, RecordingBackend("new", "new"))
+    newer = current_files(store, previous)
+    dote = store.output_path(".dote.json")
+    blocks = single_track.regular_file_blocks
+
+    def failing(path, **kwargs):
+        if path == dote:
+            raise OSError(errno.EIO, "synthetic read error")
+        return blocks(path, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(single_track, "regular_file_blocks", failing)
+        with pytest.raises(OSError, match="synthetic read error"):
+            single_track.restore_last_success(store.url)
+    assert current_files(store, previous) == newer
+
+
+@pytest.mark.parametrize("damage", ["invalid", "missing"])
+def test_restore_keeps_damaged_current_transcripts(episode, damage):
+    store, previous = episode
+    single_track.transcribe(store.url, RecordingBackend("new", "new"))
+    dote = store.output_path(".dote.json")
+    if damage == "invalid":
+        dote.write_text("edited, but no longer JSON")
+    else:
+        dote.unlink()
+
+    single_track.restore_last_success(store.url)
+
+    assert current_files(store, previous) == previous
+    [kept] = [
+        path
+        for path in store.podcast_dir.glob(".previous-transcripts*")
+        if json.loads((path / "cache.json").read_text())["model"] == "new"
+    ]
+    assert "new" in (kept / "chunks" / "chunk_000.json").read_text()
+    if damage == "invalid":
+        assert (kept / dote.name).read_text() == "edited, but no longer JSON"
+    else:
+        # An incomplete copy never takes the place of a restorable one.
+        assert kept.name != ".previous-transcripts"
+        single_track.restore_last_success(store.url)
+        assert current_files(store, previous) == previous
+
+
+def test_interrupted_restore_of_edited_exports_still_switches_back(
+    episode, monkeypatch
+):
+    store, previous = episode
+    store.output_path(".txt").write_text("corrected by hand")
+    single_track.transcribe(store.url, RecordingBackend("new", "new"))
+    newer = current_files(store, previous)
+
+    def interrupt(path):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(single_track, "_set_recovery_aside", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            single_track.restore_last_success(store.url)
+
+    for expected in (previous, newer):
+        single_track.restore_last_success(store.url)
+        assert current_files(store, previous) == expected
+    [kept] = store.podcast_dir.glob(".previous-transcripts-*")
+    assert (kept / store.output_path(".txt").name).read_text() == "corrected by hand"
+
+
+@pytest.mark.parametrize("failing", ["chunk", "settings"])
+def test_unreadable_stage_keeps_its_finished_chunks(episode, monkeypatch, failing):
+    import errno
+
+    store, _ = episode
+    backend = FailingBackend("new", "new")
+    with pytest.raises(RuntimeError, match="synthetic rate limit"):
+        single_track.transcribe(store.url, backend)
+    [stage] = store.podcast_dir.glob(".replacement-*")
+    called(backend)
+    stat, load = single_track.os.stat, single_track.load_control_json
+
+    def failing_stat(path, *args, **kwargs):
+        if path == "chunks/chunk_000.json":
+            raise OSError(errno.EIO, "synthetic read error")
+        return stat(path, *args, **kwargs)
+
+    def failing_load(path, **kwargs):
+        if str(path) == "cache.json":
+            raise RuntimeError("synthetic unreadable control file")
+        return load(path, **kwargs)
+
+    with monkeypatch.context() as patch:
+        if failing == "chunk":
+            patch.setattr(single_track.os, "stat", failing_stat)
+        else:
+            patch.setattr(single_track, "load_control_json", failing_load)
+        single_track.transcribe(store.url, RecordingBackend("old", "unused"))
+    assert (stage / "chunks" / "chunk_000.json").is_file()
+
+    backend.fail = False
+    single_track.transcribe(store.url, backend)
+    assert called(backend) == ["chunk_001.mp3"]
+
+
+@pytest.mark.parametrize("name", ["srt", "manifest"])
+def test_failing_file_check_does_not_pass_for_a_missing_file(
+    episode, monkeypatch, name
+):
+    import errno
+    from pathlib import Path
+
+    store, previous = episode
+    single_track.transcribe(store.url, RecordingBackend("new", "new"))
+    recovery = store.podcast_dir / ".previous-transcripts"
+    if name == "srt":
+        failing = store.output_path(".srt")
+        failing.write_text("corrected by hand")
+    else:
+        failing = store.podcast_dir / ".displaced-transcripts" / "recovery.json"
+        store.output_path(".dote.json").unlink()
+
+    def failing_check(check):
+        def run(path, *args, **kwargs):
+            if path == failing:
+                raise OSError(errno.EIO, "synthetic read error")
+            return check(path, *args, **kwargs)
+
+        return run
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "lstat", failing_check(Path.lstat))
+        # Used by os.path.lexists(), which hides the error.
+        patch.setattr(single_track.os, "lstat", failing_check(single_track.os.lstat))
+        with pytest.raises(OSError, match="synthetic read error"):
+            single_track.restore_last_success(store.url)
+
+    if name == "srt":
+        assert failing.read_text() == "corrected by hand"
+    # The valid recovery copy is still in place and can be restored.
+    assert json.loads((recovery / "cache.json").read_text())["model"] == "old"
+    single_track.restore_last_success(store.url)
+    assert current_files(store, previous) == previous

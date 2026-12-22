@@ -173,11 +173,19 @@ def test_fractional_boundaries_match_decimal_oracle(tmp_path, durations):
     output = tmp_path / "output.json"
     combine_dote_chunks(paths, output, durations)
     total = Decimal(0)
-    for line, duration in zip(json.loads(output.read_text())["lines"], durations):
-        expected = int((total * 1000).quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
-        assert parse_dote_timecode(line["startTime"]) == expected
-        assert parse_dote_timecode(line["endTime"]) == expected + 1
+    boundaries = []
+    for duration in durations:
+        boundaries.append(
+            int((total * 1000).quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
+        )
         total += Decimal(str(duration))
+    lines = json.loads(output.read_text())["lines"]
+    assert [parse_dote_timecode(line["startTime"]) for line in lines] == boundaries
+    # Each cue lasts 1 ms, but not beyond the start of the next chunk.
+    assert [parse_dote_timecode(line["endTime"]) for line in lines] == [
+        min(start + 1, following)
+        for start, following in zip(boundaries, [*boundaries[1:], boundaries[-1] + 1])
+    ]
 
 
 def test_equivalent_partitions_and_raw_cues_use_same_rounding(tmp_path):

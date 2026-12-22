@@ -1473,6 +1473,7 @@ def test_fresh_chunks_are_probed_once(mocker, audio, local_source, split):
     expected_names = ["chunk_000.mp3", "chunk_001.mp3"] if split else ["chunk_000.mp3"]
     assert [path.name for path in backend.calls] == expected_names
     assert [call.args[0][-1].name for call in probe.call_args_list] == [
+        audio.episode_path.name,  # Compared with the converted duration.
         audio.resampled_episode_path.name,
         *(expected_names if split else []),
     ]

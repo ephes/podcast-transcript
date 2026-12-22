@@ -3,10 +3,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import importlib.util
 from rich.console import Console
 from rich.text import Text
 
+from contextlib import contextmanager, suppress
 from copy import copy
 import importlib
 from importlib.metadata import PackageNotFoundError, version
@@ -211,6 +213,42 @@ def _divert_stdout_to_stderr() -> int:
     return result_fd
 
 
+class _Terminated(KeyboardInterrupt):
+    """A termination signal, unwound like Ctrl-C so owned commands are stopped."""
+
+    def __init__(self, number: int):
+        super().__init__()
+        self.number = number
+
+
+@contextmanager
+def _termination_as_interrupt():
+    """Raise for SIGTERM and SIGHUP instead of dying without any cleanup."""
+    numbers = [
+        getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)
+    ]
+    # Leave a signal alone that the caller ignores (nohup) or handles itself.
+    numbers = [n for n in numbers if signal.getsignal(n) == signal.SIG_DFL]
+
+    def terminate(number, frame):
+        # A closing terminal can send several signals. Later ones must not
+        # interrupt the cleanup that the first one started.
+        for each in numbers:
+            signal.signal(each, signal.SIG_IGN)
+        raise _Terminated(number)
+
+    try:
+        for number in numbers:
+            signal.signal(number, terminate)
+    except ValueError:
+        numbers = []  # Only the main thread can install handlers.
+    try:
+        yield
+    finally:
+        for number in numbers:
+            signal.signal(number, signal.SIG_DFL)
+
+
 def transcribe_cli():
     # Initialize the argument parser
     parser = argparse.ArgumentParser(
@@ -257,7 +295,10 @@ def transcribe_cli():
     modes.add_argument(
         "--restore-last-success",
         action="store_true",
-        help="Restore the previous complete transcripts locally without transcription.",
+        help=(
+            "Restore the previous complete transcripts locally without transcription. "
+            "Complete current transcripts are kept: run it again to switch back."
+        ),
     )
     parser.add_argument(
         "--json",
@@ -316,7 +357,8 @@ def transcribe_cli():
     result_fd = _divert_stdout_to_stderr() if args.json else None
     console = Console(stderr=args.json)
     try:
-        paths = _run(args, backend_choices, console)
+        with _termination_as_interrupt():
+            paths = _run(args, backend_choices, console)
 
         if result_fd is not None:
             with open(result_fd, "w", encoding="utf-8") as result:
@@ -337,10 +379,12 @@ def transcribe_cli():
     except KeyboardInterrupt as exc:
         from .single_track import _EPISODE_LOCK_RELEASE_WARNING
 
-        print("Aborted.", file=sys.stderr)
-        if _EPISODE_LOCK_RELEASE_WARNING in getattr(exc, "__notes__", ()):
-            print(_EPISODE_LOCK_RELEASE_WARNING, file=sys.stderr)
-        sys.exit(130)
+        # The terminal may be gone after SIGHUP.
+        with suppress(OSError):
+            print("Aborted.", file=sys.stderr)
+            if _EPISODE_LOCK_RELEASE_WARNING in getattr(exc, "__notes__", ()):
+                print(_EPISODE_LOCK_RELEASE_WARNING, file=sys.stderr)
+        sys.exit(128 + exc.number if isinstance(exc, _Terminated) else 130)
     except Exception as e:
         from .audio import safe_diagnostic
         from .single_track import _EPISODE_LOCK_RELEASE_WARNING

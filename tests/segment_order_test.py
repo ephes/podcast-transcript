@@ -6,6 +6,8 @@ import pytest
 
 from podcast_transcript import single_track
 from podcast_transcript.transcript_validation import (
+    format_dote_timecode,
+    parse_dote_timecode,
     validate_segments,
     load_whisper_transcript,
 )
@@ -75,15 +77,80 @@ def test_equal_starts_and_overlaps_keep_text_and_speaker_order(tmp_path, starts)
     ]
 
 
-def test_combined_chunk_starts_cannot_go_backwards(tmp_path):
-    first, second = tmp_path / "first.json", tmp_path / "second.json"
-    first.write_text(json.dumps(dote([5])))
-    second.write_text(json.dumps(dote([1])))
+def combine(tmp_path, chunks, durations):
+    paths = []
+    for index, lines in enumerate(chunks):
+        path = tmp_path / f"chunk_{index:03}.dote.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "lines": [
+                        {
+                            "startTime": format_dote_timecode(start),
+                            "endTime": format_dote_timecode(end),
+                            "speakerDesignation": "",
+                            "text": text,
+                        }
+                        for start, end, text in lines
+                    ]
+                }
+            )
+        )
+        paths.append(path)
     target = tmp_path / "combined.json"
-    target.write_bytes(b"previous")
-    with pytest.raises(ValueError, match="line 2"):
-        single_track.combine_dote_chunks([first, second], target, [1, 1])
-    assert target.read_bytes() == b"previous"
+    single_track.combine_dote_chunks(paths, target, durations)
+    return [
+        (
+            parse_dote_timecode(line["startTime"]),
+            parse_dote_timecode(line["endTime"]),
+            line["text"],
+        )
+        for line in json.loads(target.read_text())["lines"]
+    ]
+
+
+def test_cues_past_the_end_of_a_chunk_do_not_reach_into_the_next(tmp_path):
+    # Whisper pads the last window to 30 seconds and can place cues in it.
+    assert combine(
+        tmp_path,
+        [
+            [
+                (0, 9_000, "first"),
+                (9_000, 30_000, "last words"),
+                (24_000, 30_000, " "),
+                (25_000, 30_000, "after the audio"),
+            ],
+            [(500, 2_000, "second"), (2_500, 30_000, "end")],
+        ],
+        [10.0, 3.0],
+    ) == [
+        (0, 9_000, "first"),
+        (9_000, 10_000, "last words"),
+        (10_000, 10_000, "after the audio"),
+        (10_500, 12_000, "second"),
+        (12_500, 40_000, "end"),
+    ]
+
+
+def test_empty_cues_inside_the_chunk_audio_are_kept(tmp_path):
+    lines = [(0, 1_000, "a"), (1_000, 2_000, ""), (2_000, 3_000, "b")]
+    assert combine(tmp_path, [lines, []], [10, 10]) == lines
+
+
+def test_episode_with_cues_past_the_chunk_audio_is_published(episode, monkeypatch):
+    store, _ = episode  # Each chunk lasts 1.0006 seconds.
+    backend = RecordingBackend("new", "unused")
+
+    def infer(chunk, target):
+        segments = [
+            {"start": 0, "end": 1, "text": "words"},
+            {"start": 24, "end": 30, "text": ""},
+        ]
+        target.write_text(json.dumps({"segments": segments}))
+
+    monkeypatch.setattr(backend, "transcribe", infer)
+    paths = single_track.transcribe(store.url, backend)
+    assert paths["plain text"].read_text() == "words\nwords\n"
 
 
 def test_invalid_backend_order_preserves_previous_generation(episode, monkeypatch):

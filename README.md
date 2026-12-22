@@ -321,6 +321,11 @@ Use Python’s `json.load` and `os.fsencode` to recover those original bytes.
 `--json` cannot be combined with `--show-cache` or `--show-config`.
 
 Press Ctrl-C during transcription to cancel. The CLI prints `Aborted.` and exits with status 130.
+SIGTERM (`kill`) and SIGHUP (a closed terminal) cancel the same way, stop the running media or
+inference command and exit with status 143 or 129. A SIGHUP ignored by the caller, for example with
+`nohup`, stays ignored. SIGKILL cannot be handled: it leaves the running command and its temporary
+files behind. Programs that start `transcribe` should therefore send SIGTERM first and allow a few
+seconds for the cleanup before they send SIGKILL.
 
 Example:
 
@@ -500,13 +505,21 @@ exists. The directory also holds a `cache.json` that records the backend, model,
 used for the transcripts. If you re-run with different settings (for example `--backend groq` after
 `whisper-cpp`, or another `TRANSCRIPT_MODEL_NAME`), replacement chunk transcripts and all four exports are generated in private staging while the
 last complete generation remains available under its original `cache.json`. Failed inference,
-validation or export leaves those previous files unchanged. A retry creates the replacement again;
-returning to the old settings can still reuse the old complete generation. If the published
+validation or export leaves those previous files unchanged. The chunks finished before a failure stay
+in their `.replacement-*` staging directory: a retry with the same settings and prepared audio
+transcribes only the missing chunks and creates all exports again. Runs with other settings neither
+use nor remove them;
+returning to the old settings can still reuse the old complete generation. A replacement whose
+publication was interrupted continues from its staging as well. To start over instead, for example
+because a staged chunk was damaged, delete the episode's `.replacement-*` directories while no
+invocation is active. If the published
 generation is unreadable (for example a corrupt or hand-edited DOTe export), it is not retained:
 the new settings replace it in place, as for an incomplete generation. Staging directories
 (`.replacement-*`, `.backup-*`) created by new runs carry a small `.stage-owner.json` manifest
-binding the episode, directory name and filesystem identity. The next run reclaims only stages
-with a valid matching manifest while holding the episode lock. Cleanup opens and deletes relative
+binding the episode, directory name and filesystem identity. Once the audio is prepared, the next run reclaims only stages
+with a valid matching manifest while holding the episode lock, except replacements with finished
+chunks of the current audio that are not published yet. Platforms that cannot reclaim stages safely
+remove a failed replacement at once. Cleanup opens and deletes relative
 to verified directory descriptors; symlinks cannot redirect it. Platforms without safe descriptor-based
 recursive deletion retain stages for inspection. Unmarked legacy stages, copied/restored stages with
 changed identities and unrelated matching-prefix directories are left untouched. Inspect these and
@@ -642,15 +655,30 @@ checks to run. Refusal while preparing a backup leaves current transcripts and t
 recovery copy unchanged. During publication the cache completion marker stays absent on
 failure, and a complete recovery copy remains available. Split unusually large episodes
 or narrow excessive generated inventories before retrying. Prepared-audio hashing retains
-its separate limits described below. JSON parsing and export rendering keep their existing memory behavior. Retry rebuilds an incomplete
-promotion; the recovery copy remains available. Each
+its separate limits described below. JSON parsing and export rendering keep their existing memory behavior. Retry completes an incomplete
+promotion from its staged chunks; the recovery copy remains available. Each
 successful settings replacement replaces this one recovery copy with its predecessor. It contains
-transcripts only, not audio. To restore after an interrupted promotion without downloading,
+transcripts only, not audio. To return to the previous transcripts, or to restore them after an
+interrupted promotion, without downloading,
 preparing audio, loading a model or contacting any transcription service, run:
 
 ```shell
 transcribe --restore-last-success <same-audio-source>
 ```
+
+If the current transcripts have a `cache.json`, restore first copies them to
+`<episode-directory>/.displaced-transcripts/` and refuses to continue when that copy fails. After
+the restore they become the new recovery copy, so running the command again switches back, provided
+that their DOTe and chunk transcripts are valid. If the
+restore stops in between, run it again: both generations are still there. Without a `cache.json`,
+the current files are the rest of an interrupted promotion; they are replaced without a copy and the
+recovery copy stays where it is.
+
+When the restored recovery copy makes room for the new one, it is removed only if all its files are
+identical to the published ones. Otherwise, for example if it holds an export edited by hand, it is
+kept as `.previous-transcripts-<id>`. Current transcripts with a missing export other than SRT cannot
+be restored later and are kept under such a name, too. No command reads or removes these copies; delete them
+yourself when you no longer need them.
 
 Use the same source string and `TRANSCRIPT_DIR` as the interrupted run; the source file need not
 be available. Restore holds the episode lock, verifies the backup's exact inventory/byte digest,
@@ -663,8 +691,8 @@ made before the SRT export existed contain no `.srt` file; they are still admitt
 restore publishes a generated SRT export. Once a backup contains a `.srt` file, it is part of the
 verified inventory like every other export. It publishes
 those exports alongside DOTe and the backed-up chunk transcripts, removes stale transcript files,
-and publishes the original `cache.json` bytes last. The recovery copy stays available for another
-restore. Snapshot admission and export conversion failures preserve current exports and metadata.
+and publishes the original `cache.json` bytes last. The recovery copy stays available until this
+is done. Snapshot admission and export conversion failures preserve current exports and metadata.
 Once publication starts, an interrupted data copy leaves the public cache marker absent. A sync
 error after the final metadata rename may leave a fully copied generation visible. Missing, edited
 or unmarked legacy backups are refused before publication. Such backups remain available for manual inspection
@@ -729,6 +757,9 @@ values; an unpaired surrogate (for example a JSON `\ud800` escape) is rejected b
 or DOTe is written, and the error names the raw chunk. Times must be finite, nonnegative,
 representable in milliseconds, and ordered (`end >= start`); booleans and numeric strings are
 rejected.
+In episodes with several chunks, cues that reach past the end of their chunk's audio are cut there
+when the chunks are combined, because Whisper pads the last window of a chunk to 30 seconds. Empty
+cues that start after that end are dropped; cues with text keep it. The last chunk is not changed.
 Segment starts must be nondecreasing in the supplied order. Equal starts, overlapping segments and
 zero-length cues are allowed; segments are never silently sorted, so text/speaker association stays
 unchanged. Out-of-order backend and cached raw/DOTe lists are refused before cache/export publication;
@@ -873,6 +904,13 @@ publication. A chunk that is empty, has zero duration or exceeds either limit fa
 without a completion manifest. For a limit error, provide shorter source files and retry.
 Cached chunks with zero bytes or exceeding the byte limit are rebuilt automatically. Short
 files with positive size and duration within both limits use a symlink without re-encoding.
+When ffmpeg converts a damaged or incomplete source, it can skip the unreadable part and still exit
+successfully. After converting a source, the CLI therefore compares the duration the file declares
+with the converted one and prints a warning on stderr if more than 5 seconds are missing. The
+transcript then covers only the converted part; replace the source file and rerun. This is only a warning because some
+files declare no duration or an estimated one. A cut WAV file declares its shortened duration and
+is not detected.
+
 Before transcription, cached chunks must also pass the duration check, including single-chunk
 episodes. Invalid durations stop the run and preserve previous transcripts. A fresh chunk's
 probe result also supplies its timing for the same preparation run, while its file is unchanged.

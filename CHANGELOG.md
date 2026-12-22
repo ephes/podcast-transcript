@@ -42,6 +42,16 @@ Unreleased
 
 ### Fixes
 
+- Stop the running whisper-cli, MLX or ffmpeg process and remove temporary files when `transcribe` receives SIGTERM or SIGHUP, as Ctrl-C already did. The command exits with status 143 or 129. Before, the process kept running unnoticed.
+
+- Warn when more than 5 seconds of the declared source duration could not be converted. ffmpeg accepts files with a missing end, which silently produced a partial transcript.
+
+- Combine chunks of long episodes even if Whisper places cues after the end of a chunk's audio. Such cues now end with their chunk and empty ones after it are dropped. Before, every run failed with "starts must be nondecreasing". Existing caches recover on the next run without transcribing again.
+
+- Keep the finished chunks when replacing a transcript with new settings fails. A retry with the same settings transcribes only the missing chunks, and an interrupted publication continues without transcribing again.
+
+- Keep complete current transcripts when `transcribe --restore-last-success` replaces them. They become the new recovery copy, so running the command again switches back. A recovery copy with exports that differ from the restored ones, such as hand edits, is kept as `.previous-transcripts-<id>`.
+
 - Print transcription progress literally on stdout so bracketed paths survive Rich formatting.
   Use `--quiet` to suppress progress while retaining final results and diagnostics.
 - Linux type checking now skips the kqueue fallback used on systems without waitid.

@@ -1,8 +1,9 @@
 import hashlib
 import json
+import logging
 import math
 from collections.abc import Iterator
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext, suppress
 from itertools import islice
 import os
 import re
@@ -49,7 +50,11 @@ from .safe_io import (
     sync_directory,
 )
 
+logger = logging.getLogger(__name__)
+
 FFPROBE_TIMEOUT_SECONDS = 60.0
+# Encoder padding and container rounding stay far below this difference.
+SOURCE_SHORTFALL_WARNING_SECONDS = 5.0
 MODEL_MAX_BYTES = 64 * 1024**3
 MODEL_HASH_TIMEOUT_SECONDS = 3600.0
 MODEL_MAX_ENTRIES = 100_000
@@ -423,8 +428,26 @@ class Audio(EpisodePaths):
         )
         if not self.resampled_episode_path.exists():
             resample_audio(self.episode_path, self.resampled_episode_path)
+            self._warn_if_source_was_cut_short()
         if self.resampled_episode_path.stat().st_size >= RESAMPLED_MAX_BYTES:
             raise RuntimeError("Resampled audio reached output byte limit (2 GiB).")
+
+    def _warn_if_source_was_cut_short(self) -> None:
+        """ffmpeg converts the readable part of a damaged file and exits with 0.
+
+        This only warns: some formats declare no duration or an estimated one.
+        """
+        with suppress(RuntimeError):
+            declared = self._probe_duration(self.episode_path)
+            converted = self._probe_duration(self.resampled_episode_path)
+            if declared - converted > SOURCE_SHORTFALL_WARNING_SECONDS:
+                logger.warning(
+                    "The source audio may be incomplete: it declares %.1f seconds, "
+                    "but only %.1f seconds could be converted. The transcript covers "
+                    "only the converted part. Check the source file.",
+                    declared,
+                    converted,
+                )
 
     def _probe_duration(self, path: Path) -> float:
         info = path.stat()

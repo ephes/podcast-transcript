@@ -279,6 +279,7 @@ def test_promotion_refuses_file_changes_during_backup(episode, monkeypatch, arti
         (recovery / path).read_bytes() == data for path, data in previous.items()
     )
     assert not list(store.podcast_dir.glob(".backup-*"))
+    monkeypatch.setattr(single_track, "copy_file_atomic", copy)
     single_track.restore_last_success(store.url)
     assert all(
         (store.podcast_dir / path).read_bytes() == data
