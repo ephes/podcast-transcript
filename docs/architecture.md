@@ -8,8 +8,10 @@ keep, and the plan for the current refactoring.
 - The published files of an episode (`cache.json`, `source.json`,
   `chunks/chunks.json`, chunk transcripts, exports, `.previous-transcripts`) and
   unfinished `.replacement-*` stages of earlier versions stay readable.
-- `cache.json` is the completion claim. It is removed before published transcripts
-  change and written again last.
+- `cache.json` names the settings and audio that the chunk transcripts belong to. A
+  first run writes it before inference, so that finished chunks can be resumed. When
+  a finished generation is published over another one, and when one is restored, it is
+  removed first and written last: files without it are not reused.
 - Only `transcribe`, `restore_last_success`, `settings` and `Settings` of the
   package, and the three commands, are entry points. Other modules are internal,
   but the public functions of `single_track` stay importable from there.

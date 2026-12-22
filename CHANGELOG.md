@@ -228,6 +228,10 @@ Unreleased
   caches or DOTe, so the error names the raw chunk.
 - Render NUL in WebVTT cue text as the Unicode replacement character.
 
+### Development
+
+- Divide the transcription run into modules with one responsibility each. `docs/architecture.md` describes them and the rules for changes. Commands, files and existing caches are unaffected.
+
 0.2.0 - 2026-11-17
 ==================
 
