@@ -8,6 +8,7 @@ import pytest
 
 from podcast_transcript import (
     backends,
+    dote_assembly,
     dote_export,
     single_track as track,
     transcript_validation,
@@ -301,7 +302,7 @@ def test_dote_refuses_out_of_range_cue_before_podlove_export(tmp_path, end, mock
     error = r"^chunk\.dote\.json: Invalid DOTe line 1: .*9007199254740991"
 
     with pytest.raises(ValueError, match=error):
-        track.load_dote(source)
+        transcript_validation.load_dote(source)
     with pytest.raises(ValueError, match=error):
         track.convert_dote_to_podlove(source, out)
     write.assert_not_called()
@@ -399,10 +400,10 @@ def test_dote_rejects_unpaired_surrogates_before_publication(
     )
     out = tmp_path / "out"
     out.write_bytes(b"previous")
-    # Chunk assembly writes through single_track, the format converters through dote_export.
+    # Chunk assembly writes through dote_assembly, the format converters through dote_export.
     writers = [
         mocker.spy(module, name)
-        for module in (track, dote_export)
+        for module in (dote_assembly, dote_export)
         for name in ("atomic_output", "write_bytes_atomic", "write_text_atomic")
         if hasattr(module, name)
     ]
@@ -490,8 +491,8 @@ def test_dote_speaker_is_optional_but_must_be_string(tmp_path, exporter):
 
 def test_malformed_cache_errors_name_files(tmp_path):
     for name, load in [
-        ("chunk_007.json", track.load_whisper_transcript),
-        ("chunk_007.dote.json", track.load_dote),
+        ("chunk_007.json", transcript_validation.load_whisper_transcript),
+        ("chunk_007.dote.json", transcript_validation.load_dote),
     ]:
         path = tmp_path / name
         path.write_text("{")

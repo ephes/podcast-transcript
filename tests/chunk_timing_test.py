@@ -7,7 +7,7 @@ from decimal import Decimal, ROUND_HALF_EVEN
 
 import pytest
 
-from podcast_transcript import single_track, transcript_validation
+from podcast_transcript import dote_assembly, transcript_validation
 from podcast_transcript.audio import get_audio_duration
 from podcast_transcript.single_track import combine_dote_chunks, whisper_to_dote
 from podcast_transcript.transcript_validation import parse_dote_timecode
@@ -53,10 +53,12 @@ def test_all_durations_are_admitted_before_any_input_or_output_io(
     before = [p.read_bytes() for p in paths]
     output = tmp_path / "output.json"
     output.write_bytes(b"last complete output")
-    monkeypatch.setattr(
-        "podcast_transcript.single_track.load_dote",
-        lambda _: pytest.fail("opened chunk before duration admission"),
-    )
+    for reader in ("read_regular_bounded", "_iter_dote_file_cues"):
+        monkeypatch.setattr(
+            dote_assembly,
+            reader,
+            lambda *_, **__: pytest.fail("opened chunk before duration admission"),
+        )
     with pytest.raises(ValueError, match="duration"):
         combine_dote_chunks(paths, output, [0] * (count - 1) + [duration])
     assert output.read_bytes() == b"last complete output"
@@ -96,7 +98,6 @@ def test_multichunk_reuses_admitted_times_and_preserves_output(tmp_path, monkeyp
         return original_parse(value)
 
     monkeypatch.setattr(transcript_validation, "parse_dote_timecode", parse)
-    monkeypatch.setattr(single_track, "parse_dote_timecode", parse, raising=False)
     output = tmp_path / "output.json"
     combine_dote_chunks(pending, output, [1, 1, 1])
 

@@ -25,6 +25,7 @@ keep, and the plan for the current refactoring.
 | `audio` | Download, resample and split the source; cache of the prepared audio |
 | `backends`, `_mlx_worker` | whisper-cpp, MLX, Groq and Voxhelm |
 | `model_identity` | Fingerprint of a local model file or directory |
+| `dote_assembly` | Whisper chunks to DOTe chunks to the episode's DOTe |
 | `single_track` | One transcription run, chunk results, publication and recovery |
 | `transcript_validation` | Admission rules for Whisper and DOTe data |
 | `dote_export` | Export formats and the `dote-*` commands |

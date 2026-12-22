@@ -4,7 +4,13 @@ import json
 
 import pytest
 
-from podcast_transcript import audio, backends, dote_export, single_track
+from podcast_transcript import (
+    audio,
+    backends,
+    dote_assembly,
+    dote_export,
+    single_track,
+)
 from single_track_test import RecordingBackend
 
 STAGES = single_track.STAGING_PREFIXES
@@ -529,7 +535,7 @@ def test_missing_export_repair_checks_episode_line_limit(episode, monkeypatch, m
     missing.unlink()
 
     legacy = json.loads(previous[dote_key])
-    monkeypatch.setattr(single_track, "COMBINED_MAX_LINES", len(legacy["lines"]))
+    monkeypatch.setattr(dote_assembly, "COMBINED_MAX_LINES", len(legacy["lines"]))
     legacy["lines"].append(legacy["lines"][-1])
     oversized = json.dumps(legacy).encode("utf-8")
     dote.write_bytes(oversized)
@@ -1314,7 +1320,7 @@ def test_missing_export_without_usable_dote_stops_before_changes(
 
             patch.setattr(os, "open", failing)
         elif problem == "too-long":
-            patch.setattr(single_track, "COMBINED_MAX_LINES", 1)
+            patch.setattr(dote_assembly, "COMBINED_MAX_LINES", 1)
         with pytest.raises(ValueError, match="Correct or remove the cached"):
             single_track.transcribe(store.url, replacement)
     assert replacement.calls == []
