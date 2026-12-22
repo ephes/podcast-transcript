@@ -1,18 +1,16 @@
-import json
-import hashlib
-import logging
-import shutil
-import stat
-import os
-import tempfile
-import uuid
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager, closing, suppress
+"""One transcription run: backend settings, chunk results, episode lock and publication."""
 
+import json
+import logging
+from collections.abc import Callable
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from time import monotonic
 
 from filelock import FileLock, SoftFileLock, Timeout
+
+from .audio import Audio
+from .backends import MLX, TranscriptionBackend, Voxhelm, WhisperCpp
+from .config import private_mkdir, settings
 from .dote_assembly import (
     combine_dote_chunks as combine_dote_chunks,
     load_combined_cues,
@@ -21,46 +19,30 @@ from .dote_assembly import (
     whisper_to_dote as whisper_to_dote,
 )
 from .dote_export import (
-    _ExportCue,
-    _load_export_cues,
-    _write_plaintext,
-    _write_podlove,
-    _write_srt,
-    _write_webvtt,
     convert_dote_to_podlove as convert_dote_to_podlove,
     convert_to_plaintext as convert_to_plaintext,
     convert_to_srt as convert_to_srt,
     convert_to_webvtt as convert_to_webvtt,
 )
-from .progress import print_progress
-
-from .audio import (
-    Audio,
-    GENERATED_TRANSCRIPT_RE,
-    LATER_TRANSCRIPT_OUTPUT_SUFFIXES,
-    TRANSCRIPT_OUTPUT_LABELS,
-    TRANSCRIPT_OUTPUT_SUFFIXES,
+from .generations import (
+    can_keep_current_generation,
+    derived_exports,
+    promote_transcripts,
+    publish_unfinished_replacement,
+    restore_previous_generation,
+    transcript_paths,
 )
-from .backends import MLX, TranscriptionBackend, Voxhelm, WhisperCpp
-from .config import private_mkdir, settings
-from .input_admission import file_generation
 from .json_input import CONTROL_MAX_BYTES, load_control_json
 from .model_identity import local_model_identity
-from .transcript_validation import (
-    load_whisper_transcript,
-    load_dote,
+from .prepared_audio import chunk_byte_provenance, prepared_audio_generation
+from .progress import print_progress
+from .safe_io import atomic_output, write_text_atomic
+from .staging import (
+    prepare_replacement,
+    remove_abandoned_staging,
+    replacement_stage,
 )
-from .safe_io import (
-    TranscriptWorkBudget,
-    TranscriptWorkBudgetError,
-    atomic_output,
-    durable_unlink,
-    sync_directory,
-    copy_file_atomic,
-    regular_file_blocks,
-    write_text_atomic,
-)
-
+from .transcript_validation import load_whisper_transcript
 
 logger = logging.getLogger(__name__)
 _EPISODE_LOCK_RELEASE_WARNING = "Could not release the episode cache lock."
@@ -142,17 +124,6 @@ def audio_chunks_to_text(
     return raw_transcripts
 
 
-def _derived_exports(
-    audio: Audio,
-) -> tuple[tuple[Path, Callable[[tuple[_ExportCue, ...], Path], None]], ...]:
-    return (
-        (audio.output_path(".podlove.json"), _write_podlove),
-        (audio.output_path(".webvtt"), _write_webvtt),
-        (audio.output_path(".srt"), _write_srt),
-        (audio.output_path(".txt"), _write_plaintext),
-    )
-
-
 @contextmanager
 def _episode_lock(audio: Audio):
     # Outside episode data so replacement cannot change the lock identity.
@@ -203,494 +174,11 @@ def transcribe(
         return _transcribe_locked(audio, backend)
 
 
-def _generation_at(audio: Audio, directory: Path) -> Audio:
-    generation = Audio(base_dir=audio.base_dir, url=audio.url, title=audio.title)
-    generation.podcast_dir = directory
-    generation.episode_chunks_dir = directory / "chunks"
-    return generation
-
-
-def _file_digest(path: Path, *, budget: TranscriptWorkBudget | None = None) -> str:
-    budget = budget or TranscriptWorkBudget()
-    digest = hashlib.sha256()
-    for block in regular_file_blocks(path, budget=budget):
-        digest.update(block)
-    return digest.hexdigest()
-
-
-PREPARED_AUDIO_MAX_BYTES = 64 * 1024**3
-PREPARED_AUDIO_HASH_TIMEOUT_SECONDS = 3600.0
-
-
-def _chunk_byte_provenance(audio: Audio, chunks: list[Path]) -> dict[str, str]:
-    """Bind cached raw and derived transcripts to each admitted MP3's bytes."""
-    deadline = monotonic() + PREPARED_AUDIO_HASH_TIMEOUT_SECONDS
-    remaining = PREPARED_AUDIO_MAX_BYTES
-    result = {}
-    for chunk in chunks:
-        source = chunk
-        if chunk.is_symlink():
-            if not audio._is_owned_short_chunk_link(chunk, chunk_count=len(chunks)):
-                raise RuntimeError("Prepared chunk link is not owned resampled audio.")
-            source = audio.resampled_episode_path
-        digest = hashlib.sha256()
-        with closing(regular_file_blocks(source)) as blocks:
-            for block in blocks:
-                if monotonic() >= deadline:
-                    raise RuntimeError("Prepared audio hashing exceeded elapsed limit.")
-                remaining -= len(block)
-                if remaining < 0:
-                    raise RuntimeError("Prepared audio hashing exceeded byte limit.")
-                digest.update(block)
-        if monotonic() >= deadline:
-            raise RuntimeError("Prepared audio hashing exceeded elapsed limit.")
-        result[chunk.name] = digest.hexdigest()
-    return result
-
-
-def _prepared_audio_digest(audio: Audio) -> str:
-    """Bind recovery to the admitted MP3 inventory and any inference WAV caches."""
-    deadline = monotonic() + PREPARED_AUDIO_HASH_TIMEOUT_SECONDS
-
-    def check_time():
-        if monotonic() >= deadline:
-            raise RuntimeError("Prepared audio hashing exceeded elapsed limit.")
-
-    chunks = audio._load_chunk_manifest()
-    if chunks is None:
-        raise RuntimeError("Recovery requires a valid prepared audio inventory.")
-    chunk_set = set(chunks)
-    resampled = audio.resampled_episode_path
-    paths = [resampled, *chunks]
-    for chunk in chunks:
-        wav = chunk.with_suffix(".wav")
-        if wav.exists() or wav.is_symlink():
-            paths.append(wav)
-    remaining = PREPARED_AUDIO_MAX_BYTES
-
-    def hash_audio(
-        path: Path, *, expected_generation: tuple[int, ...] | None = None
-    ) -> str:
-        nonlocal remaining
-        digest = hashlib.sha256()
-        with closing(
-            regular_file_blocks(path, expected_generation=expected_generation)
-        ) as blocks:
-            for block in blocks:
-                check_time()
-                remaining -= len(block)
-                if remaining < 0:
-                    raise RuntimeError("Prepared audio hashing exceeded byte limit.")
-                digest.update(block)
-        check_time()
-        return digest.hexdigest()
-
-    check_time()
-    resampled_generation = file_generation(resampled.lstat())
-    resampled_digest = hash_audio(resampled, expected_generation=resampled_generation)
-    inventory = hashlib.sha256()
-    for path in paths:
-        check_time()
-        if path == resampled:
-            digest = resampled_digest
-        elif path in chunk_set and path.is_symlink():
-            if not audio._is_owned_short_chunk_link(path, chunk_count=len(chunks)):
-                raise RuntimeError("Recovery requires an owned short chunk link.")
-            if file_generation(resampled.lstat()) != resampled_generation:
-                raise RuntimeError(
-                    "Prepared audio changed before short chunk digest reuse."
-                )
-            check_time()
-            digest = resampled_digest
-        else:
-            digest = hash_audio(path)
-        inventory.update(
-            json.dumps(
-                (path.relative_to(audio.podcast_dir).as_posix(), digest)
-            ).encode()
-        )
-        inventory.update(b"\n")
-    return inventory.hexdigest()
-
-
-def _audio_generation(audio: Audio) -> dict[str, str | None]:
-    result: dict[str, str | None] = {}
-    for name in ("source.json", "chunks/chunks.json"):
-        path = audio.podcast_dir / name
-        try:
-            load_control_json(path)
-        except FileNotFoundError:
-            result[name] = None
-        else:
-            result[name] = _file_digest(path)
-    result["prepared_audio_sha256"] = _prepared_audio_digest(audio)
-    return result
-
-
-def _generation_digest(
-    audio: Audio,
-    *,
-    budget: TranscriptWorkBudget | None = None,
-    known: list[Path] | None = None,
-) -> str:
-    # Hash the derived allowlisted inventory as well as its bytes: missing chunks
-    # or exports cannot silently disappear from a restored generation.
-    budget = budget or TranscriptWorkBudget()
-    files = [*_transcript_files(audio, budget=budget), audio.cache_metadata_path]
-    if known is not None:
-        files = [path for path in files if path in known]
-    inventory = [
-        (
-            path.relative_to(audio.podcast_dir).as_posix(),
-            _file_digest(path, budget=budget),
-        )
-        for path in files
-    ]
-    return hashlib.sha256(json.dumps(inventory).encode()).hexdigest()
-
-
 def restore_last_success(url: str) -> dict[str, Path]:
-    """Restore an admitted backup locally, with no source preparation or backend."""
+    """Make the previous complete transcripts current again, without a backend."""
     audio = Audio(base_dir=settings.transcript_dir, url=url)
     with _episode_lock(audio):
-        budget = TranscriptWorkBudget()
-        recovery = _generation_at(audio, audio.podcast_dir / RECOVERY_DIRECTORY)
-        displaced = audio.podcast_dir / DISPLACED_DIRECTORY
-        if displaced.is_dir() and not os.path.lexists(recovery.podcast_dir):
-            # An earlier restore stopped between the renames of its last step.
-            os.replace(displaced, recovery.podcast_dir)
-            sync_directory(audio.podcast_dir)
-        if recovery.podcast_dir.is_symlink() or not recovery.podcast_dir.is_dir():
-            raise RuntimeError("No admitted last-success recovery generation.")
-        if recovery.episode_chunks_dir.is_symlink():
-            raise RuntimeError("Recovery chunks must not be a symlink.")
-        manifest = load_control_json(recovery.podcast_dir / "recovery.json")
-        if (
-            not isinstance(manifest, dict)
-            or set(manifest) != {"version", "audio", "inventory_sha256"}
-            or type(manifest["version"]) is not int
-            or manifest["version"] != 2
-            or manifest["audio"] != _audio_generation(audio)
-            or manifest["inventory_sha256"]
-            != _generation_digest(recovery, budget=budget)
-        ):
-            raise RuntimeError(
-                "Incomplete recovery generation or changed prepared audio."
-            )
-        # Own the copied bytes before schema validation/publication. Reopening the
-        # recovery paths after their digest check can otherwise read a new generation.
-        with tempfile.TemporaryDirectory(
-            prefix=".replacement-", dir=audio.podcast_dir
-        ) as directory:
-            snapshot = _generation_at(audio, Path(directory))
-            _mark_stage(audio, snapshot.podcast_dir)
-            for path in [
-                *_transcript_files(recovery, budget=budget),
-                recovery.cache_metadata_path,
-            ]:
-                copy_file_atomic(
-                    path,
-                    snapshot.podcast_dir / path.relative_to(recovery.podcast_dir),
-                    budget=budget,
-                )
-            if (
-                _generation_digest(snapshot, budget=budget)
-                != manifest["inventory_sha256"]
-            ):
-                raise RuntimeError("Recovery generation changed while copying.")
-            metadata = load_control_json(snapshot.cache_metadata_path)
-            if not isinstance(metadata, dict) or not isinstance(
-                metadata.get("backend"), str
-            ):
-                raise RuntimeError("Invalid recovery cache metadata.")
-            budget.check()
-            cues = _load_export_cues(snapshot.output_path(".dote.json"))
-            snapshot_files = _transcript_files(snapshot, budget=budget)
-            for path in snapshot_files:
-                budget.check()
-                if path.parent == snapshot.episode_chunks_dir:
-                    if path.name.endswith(".dote.json"):
-                        load_dote(path)
-                    elif path.name.endswith(".dote.receipt.json"):
-                        load_control_json(path, expected_type=dict)
-                    elif path.name.endswith(".whisper-cpp.json"):
-                        WhisperCpp.read_native_transcript(path)
-                    else:
-                        load_whisper_transcript(path)
-            # Legacy backups can contain readable derivatives from a different
-            # generation, or lack later formats such as SRT. Publish all formats
-            # from the same admitted DOTe cues.
-            for path, write in _derived_exports(snapshot):
-                budget.check()
-                write(cues, path)
-            budget.check()
-            # Publish the validated inventory plus every export written above,
-            # including ones the backup lacked; never rescan the staging.
-            snapshot_files += [
-                path
-                for path, _ in _derived_exports(snapshot)
-                if path not in snapshot_files
-            ]
-            restored = _generation_digest(
-                snapshot,
-                budget=budget,
-                known=[*snapshot_files, snapshot.cache_metadata_path],
-            )
-            _keep_current_transcripts(
-                audio,
-                displaced,
-                manifest["audio"],
-                same={restored, manifest["inventory_sha256"]},
-                budget=budget,
-            )
-            if manifest["audio"] != _audio_generation(audio):
-                raise RuntimeError("Changed prepared audio during recovery.")
-            # Keep recovery untouched, even if a later copy/fsync fails.
-            _publish_transcripts(
-                audio,
-                snapshot,
-                new_files=snapshot_files,
-                old_files=_transcript_files(audio, budget=budget),
-                budget=budget,
-            )
-        if displaced.is_dir():
-            try:
-                (displaced / "recovery.json").lstat()
-            except FileNotFoundError:
-                _set_recovery_aside(displaced)
-                return _transcript_paths(audio)
-            # The restored transcripts are public now, so the ones they replaced
-            # take over the recovery copy. Restoring again switches back.
-            if restored == manifest["inventory_sha256"]:
-                _remove_recovery(audio, recovery.podcast_dir)
-            else:
-                # Exports are derived again, so the old copy can hold hand edits.
-                _set_recovery_aside(recovery.podcast_dir)
-            os.replace(displaced, recovery.podcast_dir)
-            sync_directory(audio.podcast_dir)
-        return _transcript_paths(audio)
-
-
-RECOVERY_DIRECTORY = ".previous-transcripts"
-# Holds the transcripts a restore replaces until they become the recovery copy.
-DISPLACED_DIRECTORY = ".displaced-transcripts"
-
-
-def _set_recovery_aside(path: Path) -> None:
-    """Keep a transcript copy under a name that no command removes."""
-    os.replace(path, path.with_name(f"{RECOVERY_DIRECTORY}-{uuid.uuid4().hex[:8]}"))
-    sync_directory(path.parent)
-
-
-def _is_missing(path: Path) -> bool:
-    """Whether ``path`` is known to be absent; a failing check does not say so."""
-    try:
-        path.lstat()
-    except FileNotFoundError:
-        return True
-    except OSError:
-        pass
-    return False
-
-
-def _keep_current_transcripts(
-    audio: Audio,
-    displaced: Path,
-    audio_generation: dict[str, str | None],
-    *,
-    same: set[str],
-    budget: TranscriptWorkBudget,
-) -> None:
-    """Copy the transcripts a restore is about to replace, or refuse to go on.
-
-    Without ``cache.json`` they are the rest of an interrupted publication. Their
-    content is not judged: a read error must never pass for a damaged file.
-    """
-    if _is_missing(audio.cache_metadata_path):
-        return
-    directory_generation = _chunk_directory_generation(audio)
-    expected = _transcript_files(audio, budget=budget)
-    files = [path for path in expected if not _is_missing(path)]
-    complete = files == expected
-    if complete and _generation_digest(audio, budget=budget) in same:
-        return
-    if not _is_missing(displaced):
-        _set_recovery_aside(displaced)
-    _back_up_transcripts(
-        audio,
-        audio_generation,
-        displaced,
-        files=files,
-        directory_generation=directory_generation,
-        budget=budget,
-        restorable=complete,
-    )
-
-
-def _remove_recovery(audio: Audio, recovery: Path) -> None:
-    with tempfile.TemporaryDirectory(
-        prefix=".backup-", dir=audio.podcast_dir, ignore_cleanup_errors=True
-    ) as directory:
-        _mark_stage(audio, Path(directory))
-        os.replace(recovery, Path(directory) / "retired")
-
-
-STAGING_PREFIXES = (".replacement-", ".backup-")
-STAGE_MANIFEST = ".stage-owner.json"
-
-
-def _stage_manifest(audio: Audio, name: str, info: os.stat_result) -> dict:
-    return {
-        "version": 1,
-        "episode": audio.cache_key,
-        "name": name,
-        "device": info.st_dev,
-        "inode": info.st_ino,
-    }
-
-
-def _mark_stage(audio: Audio, path: Path) -> None:
-    write_text_atomic(
-        path / STAGE_MANIFEST,
-        json.dumps(_stage_manifest(audio, path.name, path.stat())),
-    )
-
-
-def _unfinished_replacement(stage: int) -> dict | None:
-    """Settings of an opened replacement stage, or None without finished chunks.
-
-    Errors other than a missing file are raised: they do not prove absence.
-    """
-    try:
-        # Chunks are transcribed in order, so the first one is there if any is.
-        for name, is_type in (
-            ("chunks", stat.S_ISDIR),
-            ("chunks/chunk_000.json", stat.S_ISREG),
-        ):
-            if not is_type(os.stat(name, dir_fd=stage, follow_symlinks=False).st_mode):
-                return None
-        return load_control_json(Path("cache.json"), dir_fd=stage, expected_type=dict)
-    except FileNotFoundError:
-        return None
-
-
-def _remove_abandoned_staging(
-    audio: Audio, *, metadata: dict | None = None, published: dict | None = None
-) -> Path | None:
-    """Reclaim only admitted stages, with all deletion anchored to their descriptor.
-
-    Replacements with finished chunks of the audio in ``metadata`` stay until
-    their settings are ``published``. Return the one that matches ``metadata``.
-    """
-    resumable = None
-    if not shutil.rmtree.avoids_symlink_attacks:
-        return None  # Keep ambiguous stages on platforms without fd-based deletion.
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    try:
-        parent = os.open(audio.podcast_dir, flags)
-    except FileNotFoundError:
-        return None
-    try:
-        with os.scandir(parent) as entries:
-            names = [
-                entry.name
-                for entry in entries
-                if entry.name.startswith(STAGING_PREFIXES)
-            ]
-        for name in names:
-            try:
-                descriptor = os.open(name, flags, dir_fd=parent)
-            except OSError:
-                continue
-            try:
-                info = os.fstat(descriptor)
-                expected = _stage_manifest(audio, name, info)
-                try:
-                    manifest = load_control_json(
-                        Path(STAGE_MANIFEST), dir_fd=descriptor
-                    )
-                except (OSError, ValueError, RuntimeError):
-                    continue
-                if manifest != expected or any(
-                    type(manifest[key]) is not type(value)
-                    for key, value in expected.items()
-                ):
-                    continue
-                named = os.stat(name, dir_fd=parent, follow_symlinks=False)
-                if not os.path.samestat(info, named):
-                    continue
-                if metadata is not None and name.startswith(".replacement-"):
-                    try:
-                        unfinished = _unfinished_replacement(descriptor)
-                    except (OSError, RuntimeError):
-                        continue  # Never delete finished chunks on a read error.
-                    if (
-                        unfinished is not None
-                        and unfinished != published
-                        and unfinished.get("chunk_sha256") == metadata["chunk_sha256"]
-                    ):
-                        if unfinished == metadata:
-                            resumable = audio.podcast_dir / name
-                        continue
-                # Even an exchange after this check cannot redirect traversal:
-                # child deletion uses the verified opened stage, never its path.
-                with os.scandir(descriptor) as entries:
-                    children = list(entries)
-                for child in children:
-                    if child.is_dir(follow_symlinks=False):
-                        shutil.rmtree(child.name, dir_fd=descriptor)
-                    else:
-                        os.unlink(child.name, dir_fd=descriptor)
-                named = os.stat(name, dir_fd=parent, follow_symlinks=False)
-                if os.path.samestat(info, named):
-                    os.rmdir(name, dir_fd=parent)
-                    os.fsync(parent)
-            except FileNotFoundError:
-                continue  # An exchanged/missing name is never repaired.
-            finally:
-                os.close(descriptor)
-    finally:
-        os.close(parent)
-    return resumable
-
-
-def _restore_missing_exports(audio: Audio) -> None:
-    """Derive deleted exports again, so that the rest of their generation is kept.
-
-    Only a missing DOTe leaves them missing. Any other problem stops the run, as
-    with unchanged settings, instead of giving up the generation. Exports that
-    older versions did not write yet are not needed.
-    """
-    missing = [
-        (path, write)
-        for path, write in _derived_exports(audio)
-        if not path.name.endswith(LATER_TRANSCRIPT_OUTPUT_SUFFIXES)
-        and _is_missing(path)
-    ]
-    if not missing:
-        return
-    try:
-        cues = load_combined_cues(audio.output_path(".dote.json"))
-    except FileNotFoundError:
-        return
-    for path, write in missing:
-        write(cues, path)
-
-
-def _current_generation_readable(audio: Audio) -> bool:
-    """Whether the published generation can be kept until its replacement is ready."""
-    budget = TranscriptWorkBudget()
-    try:
-        load_dote(audio.output_path(".dote.json"))
-        for path in [
-            *_transcript_files(audio, budget=budget),
-            audio.cache_metadata_path,
-        ]:
-            for _ in regular_file_blocks(path, budget=budget):
-                pass
-    except (OSError, ValueError):
-        return False
-    return True
+        return restore_previous_generation(audio)
 
 
 def _transcribe_locked(audio: Audio, backend: TranscriptionBackend) -> dict[str, Path]:
@@ -709,9 +197,9 @@ def _transcribe_locked(audio: Audio, backend: TranscriptionBackend) -> dict[str,
         cached = load_control_json(audio.cache_metadata_path, expected_type=dict)
     except FileNotFoundError:
         cached = None
-    provenance = _chunk_byte_provenance(audio, audio_chunks)
+    provenance = chunk_byte_provenance(audio, audio_chunks)
     if (
-        isinstance(cached, dict)
+        cached is not None
         and "chunk_sha256" in cached
         and cached["chunk_sha256"] != provenance
     ):
@@ -726,66 +214,39 @@ def _transcribe_locked(audio: Audio, backend: TranscriptionBackend) -> dict[str,
     def validate_audio(name: str | None) -> None:
         chunks = [chunk for chunk in audio_chunks if name is None or chunk.name == name]
         expected = {chunk.name: provenance[chunk.name] for chunk in chunks}
-        if _chunk_byte_provenance(audio, chunks) != expected:
+        if chunk_byte_provenance(audio, chunks) != expected:
             raise RuntimeError(
                 "Prepared chunk bytes changed during transcription; retry."
             )
 
     # Now that the audio and settings are known, finished chunks of an earlier
     # replacement can be told apart from leftovers.
-    stage = _remove_abandoned_staging(audio, metadata=metadata, published=cached)
-    preserve_current = False
-    if isinstance(cached, dict) and cached != metadata:
-        _restore_missing_exports(audio)
-        if all(
-            audio.output_path(suffix).is_file()
-            for suffix in TRANSCRIPT_OUTPUT_SUFFIXES
-            if suffix not in LATER_TRANSCRIPT_OUTPUT_SUFFIXES
-        ):
-            try:
-                preserve_current = _current_generation_readable(audio)
-            except TranscriptWorkBudgetError as exc:
-                raise TranscriptWorkBudgetError(
-                    f"{exc} Readability check refused; previous transcripts were preserved."
-                ) from None
-
+    stage = remove_abandoned_staging(audio, metadata=metadata, published=cached)
+    keep_current = (
+        cached is not None and cached != metadata and can_keep_current_generation(audio)
+    )
     # Without complete current transcripts, an unfinished replacement still goes
     # on in its stage, e.g. after its publication was interrupted.
-    if preserve_current or stage is not None:
+    if keep_current or stage is not None:
         # Bind the recovery copy to the prepared audio before inference, so an
         # unhashable inventory fails fast instead of after every replacement.
-        audio_generation = _audio_generation(audio)
+        audio_generation = prepared_audio_generation(audio)
         # Do all inference and export work without touching the current generation.
-        with _replacement_stage(audio, stage) as directory:
-            staged = _generation_at(audio, directory)
-            private_mkdir(staged.episode_chunks_dir)
-            _keep_only_raw_chunks(staged, audio_chunks)
-            staged_chunks = []
-            for chunk in audio_chunks:
-                link = staged.episode_chunks_dir / chunk.name
-                link.unlink(missing_ok=True)
-                link.symlink_to(chunk.resolve())
-                staged_chunks.append(link)
+        with replacement_stage(audio, stage) as directory:
+            staged = audio.stored_in(directory)
             _transcribe_prepared(
                 staged,
                 backend,
-                staged_chunks,
+                prepare_replacement(staged, audio_chunks),
                 chunk_durations,
                 metadata,
                 validate_audio=validate_audio,
             )
-            if preserve_current:
-                _promote_transcripts(audio, staged, audio_generation)
+            if keep_current:
+                promote_transcripts(audio, staged, audio_generation)
             else:
-                budget = TranscriptWorkBudget()
-                _publish_transcripts(
-                    audio,
-                    staged,
-                    new_files=_transcript_files(staged, budget=budget, complete=True),
-                    old_files=_transcript_files(audio, budget=budget),
-                    budget=budget,
-                )
-        return _transcript_paths(audio)
+                publish_unfinished_replacement(audio, staged)
+        return transcript_paths(audio)
     return _transcribe_prepared(
         audio,
         backend,
@@ -793,242 +254,6 @@ def _transcribe_locked(audio: Audio, backend: TranscriptionBackend) -> dict[str,
         chunk_durations,
         metadata,
         validate_audio=validate_audio,
-    )
-
-
-@contextmanager
-def _replacement_stage(audio: Audio, stage: Path | None) -> Iterator[Path]:
-    """Yield a private stage and keep it on failure once it has finished chunks."""
-    if stage is None:
-        stage = Path(tempfile.mkdtemp(prefix=".replacement-", dir=audio.podcast_dir))
-    try:
-        _mark_stage(audio, stage)
-        yield stage
-    except BaseException:
-        # Finished chunks cost computing time or money. Only a platform that can
-        # reclaim stages later keeps them.
-        if not shutil.rmtree.avoids_symlink_attacks or _is_missing(
-            stage / "chunks" / "chunk_000.json"
-        ):
-            shutil.rmtree(stage, ignore_errors=True)
-        raise
-    # Everything is published. The next run reclaims what cannot be removed now.
-    shutil.rmtree(stage, ignore_errors=True)
-
-
-def _keep_only_raw_chunks(staged: Audio, audio_chunks: list[Path]) -> None:
-    """Reuse only backend results of an earlier attempt and derive the rest again."""
-    raw = {
-        f"{chunk.stem}{suffix}"
-        for chunk in audio_chunks
-        for suffix in (".json", ".whisper-cpp.json")
-    }
-    for path in staged.episode_chunks_dir.iterdir():
-        if GENERATED_TRANSCRIPT_RE.fullmatch(path.name) and path.name not in raw:
-            path.unlink()
-
-
-def _transcript_paths(audio: Audio) -> dict[str, Path]:
-    return {
-        TRANSCRIPT_OUTPUT_LABELS[suffix]: audio.output_path(suffix)
-        for suffix in TRANSCRIPT_OUTPUT_SUFFIXES
-    }
-
-
-def _transcript_files(
-    audio: Audio,
-    *,
-    budget: TranscriptWorkBudget | None = None,
-    complete: bool = False,
-) -> list[Path]:
-    """Allowlisted transcript inventory of a generation.
-
-    ``complete`` is for generations this run wrote: they must contain every
-    export. Without it, a prior generation may lack later exports such as SRT.
-    """
-    budget = budget or TranscriptWorkBudget()
-    chunks = []
-    try:
-        with os.scandir(audio.episode_chunks_dir) as entries:
-            for entry in entries:
-                budget.admit_entry()  # Even irrelevant entries cost directory work.
-                if GENERATED_TRANSCRIPT_RE.fullmatch(entry.name):
-                    chunks.append(audio.episode_chunks_dir / entry.name)
-    except FileNotFoundError:
-        pass
-    budget.check()
-    outputs = []
-    for suffix in TRANSCRIPT_OUTPUT_SUFFIXES:
-        path = audio.output_path(suffix)
-        # Generations cached or backed up before a later export existed stay
-        # admitted without it. Once present, it is part of the inventory, so
-        # it cannot silently disappear from a backup either.
-        if (
-            not complete
-            and suffix in LATER_TRANSCRIPT_OUTPUT_SUFFIXES
-            and _is_missing(path)
-        ):
-            continue
-        outputs.append(path)
-    return outputs + sorted(chunks)
-
-
-def _chunk_directory_generation(audio: Audio) -> tuple[int, ...] | None:
-    try:
-        return file_generation(audio.episode_chunks_dir.stat())
-    except FileNotFoundError:
-        return None
-
-
-def _transcript_file_generation(
-    path: Path, budget: TranscriptWorkBudget
-) -> tuple[int, ...]:
-    budget.check()
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode):
-        raise OSError("Transcript backup requires a regular file.")
-    return file_generation(info)
-
-
-def _promote_transcripts(
-    audio: Audio, staged: Audio, audio_generation: dict[str, str | None]
-) -> None:
-    if _audio_generation(audio) != audio_generation:
-        raise RuntimeError("Prepared audio changed during transcription; retry.")
-    # Admit both inventories before replacing either recovery or public metadata.
-    budget = TranscriptWorkBudget()
-    old_generation = _chunk_directory_generation(audio)
-    new_generation = _chunk_directory_generation(staged)
-    old_files = _transcript_files(audio, budget=budget)
-    new_files = _transcript_files(staged, budget=budget, complete=True)
-    staged_generations = {
-        path: _transcript_file_generation(path, budget)
-        for path in [*new_files, staged.cache_metadata_path]
-    }
-
-    def check_staged_generations() -> None:
-        if new_generation != _chunk_directory_generation(staged):
-            raise RuntimeError("Transcript inventory changed during backup; retry.")
-        for path, generation in staged_generations.items():
-            if _transcript_file_generation(path, budget) != generation:
-                raise RuntimeError(
-                    "Staged transcript source changed during backup; retry."
-                )
-
-    # Keep a durable recovery copy before touching any currently published file.
-    _back_up_transcripts(
-        audio,
-        audio_generation,
-        audio.podcast_dir / RECOVERY_DIRECTORY,
-        files=old_files,
-        directory_generation=old_generation,
-        budget=budget,
-        check=check_staged_generations,
-    )
-    check_staged_generations()
-    _publish_transcripts(
-        audio,
-        staged,
-        new_files=new_files,
-        old_files=old_files,
-        budget=budget,
-        expected_generations=staged_generations,
-    )
-
-
-def _back_up_transcripts(
-    audio: Audio,
-    audio_generation: dict[str, str | None],
-    recovery: Path,
-    *,
-    files: list[Path],
-    directory_generation: tuple[int, ...] | None,
-    budget: TranscriptWorkBudget,
-    check: Callable[[], None] = lambda: None,
-    restorable: bool = True,
-) -> None:
-    """Replace ``recovery`` with a durable copy of the published transcripts.
-
-    An incomplete copy is not ``restorable`` and gets no ``recovery.json``.
-
-    ``directory_generation`` is the chunk directory's from before ``files`` was
-    listed, so a transcript added since then is noticed.
-    """
-    old_file_generations = {
-        path: _transcript_file_generation(path, budget)
-        for path in [*files, audio.cache_metadata_path]
-    }
-    with tempfile.TemporaryDirectory(
-        prefix=".backup-", dir=audio.podcast_dir
-    ) as directory:
-        backup = Path(directory)
-        _mark_stage(audio, backup)
-        for path, generation in old_file_generations.items():
-            target = backup / path.relative_to(audio.podcast_dir)
-            copy_file_atomic(
-                path, target, budget=budget, expected_generation=generation
-            )
-        backup_audio = _generation_at(audio, backup)
-        if restorable:
-            digest = _generation_digest(backup_audio, budget=budget)
-            write_text_atomic(
-                backup / "recovery.json",
-                json.dumps(
-                    {
-                        "version": 2,
-                        "audio": audio_generation,
-                        "inventory_sha256": digest,
-                    }
-                ),
-            )
-        sync_directory(backup)
-        budget.check()
-        # The lock covers cooperating writers. Detect external edits to both
-        # the published files and the inventory before committing recovery.
-        for path, generation in old_file_generations.items():
-            if _transcript_file_generation(path, budget) != generation:
-                raise RuntimeError("Transcript source changed during backup; retry.")
-        if directory_generation != _chunk_directory_generation(audio):
-            raise RuntimeError("Transcript inventory changed during backup; retry.")
-        check()
-        budget.check()
-        if recovery.exists():
-            shutil.rmtree(recovery)
-        os.replace(backup, recovery)
-        sync_directory(audio.podcast_dir)
-
-
-def _publish_transcripts(
-    audio: Audio,
-    staged: Audio,
-    *,
-    new_files: list[Path],
-    old_files: list[Path],
-    budget: TranscriptWorkBudget,
-    expected_generations: dict[Path, tuple[int, ...]] | None = None,
-) -> None:
-    # Metadata is the completion claim: a partial multi-file promotion must never
-    # make either old or mixed bytes reusable as the replacement generation.
-    budget.check()
-    durable_unlink(audio.cache_metadata_path)
-    targets = {
-        audio.podcast_dir / path.relative_to(staged.podcast_dir) for path in new_files
-    }
-    generations = expected_generations or {}
-    for path in new_files:
-        target = audio.podcast_dir / path.relative_to(staged.podcast_dir)
-        copy_file_atomic(
-            path, target, budget=budget, expected_generation=generations.get(path)
-        )
-    for stale in old_files:
-        budget.check()
-        if stale not in targets:
-            durable_unlink(stale)
-    copy_file_atomic(
-        staged.cache_metadata_path,
-        audio.cache_metadata_path,
-        budget=budget,
-        expected_generation=generations.get(staged.cache_metadata_path),
     )
 
 
@@ -1061,14 +286,14 @@ def _transcribe_prepared(
     if pending_receipts or not dote_path.exists():
         combine_dote_chunks(dote_chunks, dote_path, chunk_durations)
     cues = None
-    for path, write in _derived_exports(audio):
+    for path, write in derived_exports(audio):
         if not pending_receipts and path.exists():
             continue
         if cues is None:
-            cues = load_combined_cues(audio.output_path(".dote.json"))
+            cues = load_combined_cues(dote_path)
         write(cues, path)
     # A failed or interrupted export leaves a missing receipt, so the next
     # run refreshes all formats even if the new DOTe was already written.
     for path, receipt in pending_receipts.items():
         write_text_atomic(path, json.dumps(receipt))
-    return _transcript_paths(audio)
+    return transcript_paths(audio)

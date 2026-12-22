@@ -6,7 +6,7 @@ import json
 import pytest
 
 from podcast_transcript import audio as audio_module
-from podcast_transcript import single_track
+from podcast_transcript import generations, prepared_audio, single_track
 from single_track_test import RecordingBackend
 
 
@@ -24,15 +24,15 @@ def test_short_audio_link_hashes_owned_target_and_rejects_external_link(
     short_audio, tmp_path
 ):
     audio, link = short_audio
-    before = single_track._audio_generation(audio)
+    before = prepared_audio.prepared_audio_generation(audio)
     audio.resampled_episode_path.write_bytes(b"edited short audio")
-    assert single_track._audio_generation(audio) != before
+    assert prepared_audio.prepared_audio_generation(audio) != before
     external = tmp_path / "external.mp3"
     external.write_bytes(b"edited short audio")
     link.unlink()
     link.symlink_to(external)
     with pytest.raises(RuntimeError, match="inventory"):
-        single_track._audio_generation(audio)
+        prepared_audio.prepared_audio_generation(audio)
 
 
 @pytest.mark.parametrize("budget", ["bytes", "elapsed", "growth"])
@@ -46,13 +46,13 @@ def test_audio_hash_refusal_preserves_public_and_recovery(episode, monkeypatch, 
         p: p.read_bytes()
         for p in [
             store.cache_metadata_path,
-            *single_track._transcript_files(store),
+            *generations.transcript_files(store),
             *[p for p in recovery.rglob("*") if p.is_file()],
         ]
     }
     if budget == "elapsed":
         clock = iter([0, 3601])
-        monkeypatch.setattr(single_track, "monotonic", lambda: next(clock))
+        monkeypatch.setattr(prepared_audio, "monotonic", lambda: next(clock))
     else:
         paths = [
             store.resampled_episode_path,
@@ -60,10 +60,10 @@ def test_audio_hash_refusal_preserves_public_and_recovery(episode, monkeypatch, 
         ]
         size = sum(p.stat().st_size for p in paths)
         monkeypatch.setattr(
-            single_track, "PREPARED_AUDIO_MAX_BYTES", size - (budget == "bytes")
+            prepared_audio, "PREPARED_AUDIO_MAX_BYTES", size - (budget == "bytes")
         )
         if budget == "growth":
-            blocks = single_track.regular_file_blocks
+            blocks = prepared_audio.regular_file_blocks
             grown = []
 
             def grow(path, **kwargs):
@@ -76,7 +76,7 @@ def test_audio_hash_refusal_preserves_public_and_recovery(episode, monkeypatch, 
                             out.write(b"x" * (size - path.stat().st_size + 1))
                     yield block
 
-            monkeypatch.setattr(single_track, "regular_file_blocks", grow)
+            monkeypatch.setattr(prepared_audio, "regular_file_blocks", grow)
     if budget == "growth":
         with pytest.raises(OSError, match="Transcript source changed during read"):
             single_track.restore_last_success(store.url)
@@ -89,7 +89,7 @@ def test_audio_hash_refusal_preserves_public_and_recovery(episode, monkeypatch, 
 def _published(store):
     return {
         p: p.read_bytes()
-        for p in [store.cache_metadata_path, *single_track._transcript_files(store)]
+        for p in [store.cache_metadata_path, *generations.transcript_files(store)]
     }
 
 
@@ -130,7 +130,7 @@ def test_restore_refuses_short_chunk_retargeted_after_manifest_admission(
                 "Recovery copied transcripts after the short chunk was retargeted"
             )
 
-        monkeypatch.setattr(single_track, "copy_file_atomic", unexpected_copy)
+        monkeypatch.setattr(generations, "copy_file_atomic", unexpected_copy)
     with pytest.raises(RuntimeError, match="short chunk link"):
         single_track.restore_last_success(audio.url)
     assert _published(audio) == before
@@ -147,22 +147,22 @@ def test_short_chunk_alias_preserves_inventory_digest_with_one_read(
         json.dumps((path.relative_to(audio.podcast_dir).as_posix(), digest)) + "\n"
         for path in (source, link)
     )
-    blocks = single_track.regular_file_blocks
+    blocks = prepared_audio.regular_file_blocks
     reads = []
 
     def record_reads(path, **kwargs):
         reads.append(path)
         yield from blocks(path, **kwargs)
 
-    monkeypatch.setattr(single_track, "regular_file_blocks", record_reads)
+    monkeypatch.setattr(prepared_audio, "regular_file_blocks", record_reads)
     assert (
-        single_track._prepared_audio_digest(audio)
+        prepared_audio._prepared_audio_digest(audio)
         == hashlib.sha256(inventory.encode()).hexdigest()
     )
     assert reads == [source]
-    monkeypatch.setattr(single_track, "PREPARED_AUDIO_MAX_BYTES", len(payload))
+    monkeypatch.setattr(prepared_audio, "PREPARED_AUDIO_MAX_BYTES", len(payload))
     assert (
-        single_track._prepared_audio_digest(audio)
+        prepared_audio._prepared_audio_digest(audio)
         == hashlib.sha256(inventory.encode()).hexdigest()
     )
 
@@ -174,16 +174,16 @@ def test_short_chunk_alias_refuses_replaced_resample_after_hashing(
     source = audio.resampled_episode_path
     replacement = tmp_path / "replacement.mp3"
     replacement.write_bytes(source.read_bytes())
-    blocks = single_track.regular_file_blocks
+    blocks = prepared_audio.regular_file_blocks
 
     def replace_after_read(path, **kwargs):
         yield from blocks(path, **kwargs)
         if path == source and replacement.exists():
             replacement.replace(source)
 
-    monkeypatch.setattr(single_track, "regular_file_blocks", replace_after_read)
+    monkeypatch.setattr(prepared_audio, "regular_file_blocks", replace_after_read)
     with pytest.raises(RuntimeError, match="Prepared audio changed"):
-        single_track._prepared_audio_digest(audio)
+        prepared_audio._prepared_audio_digest(audio)
 
 
 def test_unhashable_prepared_audio_refuses_replacement_before_inference(
@@ -191,7 +191,7 @@ def test_unhashable_prepared_audio_refuses_replacement_before_inference(
 ):
     store, _ = episode
     before = _published(store)
-    monkeypatch.setattr(single_track, "PREPARED_AUDIO_MAX_BYTES", 1)
+    monkeypatch.setattr(prepared_audio, "PREPARED_AUDIO_MAX_BYTES", 1)
     backend = RecordingBackend("new", "new")
     with pytest.raises(RuntimeError, match="hashing exceeded"):
         single_track.transcribe(store.url, backend)

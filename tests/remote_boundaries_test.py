@@ -282,7 +282,7 @@ def test_remote_trickle_deadline_preserves_outputs_and_releases_lock(
     monkeypatch, tmp_path, name
 ):
     from podcast_transcript.audio import Audio
-    from podcast_transcript import audio, single_track
+    from podcast_transcript import audio, prepared_audio, single_track
     from single_track_test import _fake_prepare
 
     monkeypatch.setattr(backends.settings, "transcript_http_read_timeout", "0.05")
@@ -322,7 +322,7 @@ def test_remote_trickle_deadline_preserves_outputs_and_releases_lock(
     audio.podcast_dir.mkdir(parents=True)
     chunks = _fake_prepare(audio)
     metadata = single_track.backend_cache_metadata(backend)
-    metadata["chunk_sha256"] = single_track._chunk_byte_provenance(audio, chunks)
+    metadata["chunk_sha256"] = prepared_audio.chunk_byte_provenance(audio, chunks)
     audio.cache_metadata_path.write_text(json.dumps(metadata))
     previous = audio.output_path(".txt")
     previous.write_text("previous completed transcript")

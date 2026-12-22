@@ -306,6 +306,13 @@ class Audio(EpisodePaths):
         self.refresh_source = refresh_source
         self._probed_durations: dict[tuple[int, ...], float] = {}
 
+    def stored_in(self, directory: Path) -> "Audio":
+        """The same episode with its files in ``directory``, such as a private stage."""
+        other = Audio(base_dir=self.base_dir, url=self.url, title=self.title)
+        other.podcast_dir = directory
+        other.episode_chunks_dir = directory / "chunks"
+        return other
+
     def __repr__(self):
         return self.title
 
@@ -715,9 +722,7 @@ class Audio(EpisodePaths):
         with tempfile.TemporaryDirectory(
             prefix=".prepare-", dir=self.podcast_dir
         ) as directory:
-            staged = Audio(base_dir=self.base_dir, url=self.url, title=self.title)
-            staged.podcast_dir = Path(directory)
-            staged.episode_chunks_dir = staged.podcast_dir / "chunks"
+            staged = self.stored_in(Path(directory))
             staged.make_sure_audio_file_exists()
             fingerprint = self._content_fingerprint(staged.episode_path)
             if self._is_http_url and not interrupted and self.episode_path.is_file():

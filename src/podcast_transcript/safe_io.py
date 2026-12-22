@@ -9,6 +9,7 @@ subprocesses raise exceptions that carry the tool's stderr.
 
 import math
 import errno
+import hashlib
 import logging
 import select
 import os
@@ -331,6 +332,16 @@ def regular_file_blocks(
         raise
     else:
         os.close(descriptor)
+
+
+def regular_file_digest(
+    path: Path, *, budget: TranscriptWorkBudget | None = None
+) -> str:
+    """SHA-256 of a stable regular file, read within a transcript work budget."""
+    digest = hashlib.sha256()
+    for block in regular_file_blocks(path, budget=budget or TranscriptWorkBudget()):
+        digest.update(block)
+    return digest.hexdigest()
 
 
 def copy_file_atomic(

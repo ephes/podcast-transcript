@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from podcast_transcript import safe_io, single_track
+from podcast_transcript import generations, safe_io, single_track
 from single_track_test import RecordingBackend
 
 
@@ -33,7 +33,7 @@ def test_promotion_inventory_is_bounded_before_sorting(audio, monkeypatch):
 
     monkeypatch.setattr(os, "scandir", TrackedScan)
     with pytest.raises(RuntimeError, match="Transcript work.*entry"):
-        single_track._transcript_files(audio)
+        generations.transcript_files(audio)
     assert len(consumed) == 7
 
 
@@ -48,7 +48,7 @@ def test_promotion_reuses_admitted_inventories_near_entry_limit(
     chunk_transcripts = sum(path.parent.name == "chunks" for path in previous)
     entry_limit = live_entries + (2 + chunk_transcripts) + chunk_transcripts
     monkeypatch.setattr(safe_io, "TRANSCRIPT_WORK_MAX_ENTRIES", entry_limit)
-    scans = mocker.spy(single_track, "_transcript_files")
+    scans = mocker.spy(generations, "transcript_files")
 
     paths = single_track.transcribe(store.url, RecordingBackend("new", "new"))
 
@@ -100,7 +100,7 @@ def test_promotion_refuses_inventory_changes_during_backup(
     recovery = store.podcast_dir / ".previous-transcripts"
     recovery_manifest = (recovery / "recovery.json").read_bytes()
     current = {path: (store.podcast_dir / path).read_bytes() for path in previous}
-    digest = single_track._generation_digest
+    digest = generations.generation_digest
 
     def add_chunk_after_digest(audio, **kwargs):
         result = digest(audio, **kwargs)
@@ -110,7 +110,7 @@ def test_promotion_refuses_inventory_changes_during_backup(
         (directory / "chunk_999.json").write_text("{}")
         return result
 
-    monkeypatch.setattr(single_track, "_generation_digest", add_chunk_after_digest)
+    monkeypatch.setattr(generations, "generation_digest", add_chunk_after_digest)
     with pytest.raises(RuntimeError, match="Transcript inventory changed"):
         single_track.transcribe(store.url, RecordingBackend("third", "third"))
 
@@ -133,9 +133,9 @@ def test_growing_backup_stops_at_admitted_size_and_preserves_previous_recovery(
     old_recovery = {p: p.read_bytes() for p in recovery.rglob("*") if p.is_file()}
     current = {
         p: p.read_bytes()
-        for p in [*single_track._transcript_files(store), store.cache_metadata_path]
+        for p in [*generations.transcript_files(store), store.cache_metadata_path]
     }
-    copy = single_track.copy_file_atomic
+    copy = generations.copy_file_atomic
     read = os.read
     target_info = store.output_path(".txt").stat()
     reads = []
@@ -155,14 +155,14 @@ def test_growing_backup_stops_at_admitted_size_and_preserves_previous_recovery(
                 patch.setattr(os, "read", growing)
             return copy(source, target, **kwargs)
 
-    monkeypatch.setattr(single_track, "copy_file_atomic", copy_growing)
+    monkeypatch.setattr(generations, "copy_file_atomic", copy_growing)
     with pytest.raises(OSError, match="Transcript source changed during read"):
         single_track.transcribe(store.url, RecordingBackend("third", "third"))
     assert reads == [target_info.st_size + 1]
     assert all(p.read_bytes() == data for p, data in current.items())
     assert all(p.read_bytes() == data for p, data in old_recovery.items())
     assert not list(store.podcast_dir.glob(".backup-*"))
-    monkeypatch.setattr(single_track, "copy_file_atomic", copy)
+    monkeypatch.setattr(generations, "copy_file_atomic", copy)
     single_track.restore_last_success(store.url)
 
 
@@ -234,7 +234,7 @@ def test_standalone_marker_digest_has_finite_work(tmp_path, monkeypatch):
 
     monkeypatch.setattr(os, "read", short_read)
     with pytest.raises(RuntimeError, match="Transcript work.*byte"):
-        single_track._file_digest(path)
+        safe_io.regular_file_digest(path)
     assert reads == [5, 4, 3, 2, 1]
 
 
@@ -257,14 +257,14 @@ def test_promotion_refuses_file_changes_during_backup(episode, monkeypatch, arti
     relative = changed.relative_to(store.podcast_dir)
     edited = current[relative].replace(b"second", b"edited")
     assert edited != current[relative]
-    copy = single_track.copy_file_atomic
+    copy = generations.copy_file_atomic
 
     def edit_after_first_export(source, target, **kwargs):
         copy(source, target, **kwargs)
         if source == first_export and target.parent.name.startswith(".backup-"):
             changed.write_bytes(edited)
 
-    monkeypatch.setattr(single_track, "copy_file_atomic", edit_after_first_export)
+    monkeypatch.setattr(generations, "copy_file_atomic", edit_after_first_export)
     with pytest.raises((OSError, RuntimeError), match="Transcript.*changed"):
         single_track.transcribe(store.url, RecordingBackend("third", "third"))
 
@@ -279,7 +279,7 @@ def test_promotion_refuses_file_changes_during_backup(episode, monkeypatch, arti
         (recovery / path).read_bytes() == data for path, data in previous.items()
     )
     assert not list(store.podcast_dir.glob(".backup-*"))
-    monkeypatch.setattr(single_track, "copy_file_atomic", copy)
+    monkeypatch.setattr(generations, "copy_file_atomic", copy)
     single_track.restore_last_success(store.url)
     assert all(
         (store.podcast_dir / path).read_bytes() == data
@@ -296,7 +296,7 @@ def test_promotion_refuses_staged_file_edits_during_backup(
     recovery = store.podcast_dir / ".previous-transcripts"
     current = {path: (store.podcast_dir / path).read_bytes() for path in previous}
     backup = {path: path.read_bytes() for path in recovery.rglob("*") if path.is_file()}
-    copy = single_track.copy_file_atomic
+    copy = generations.copy_file_atomic
 
     def edit_during_backup(source, target, **kwargs):
         copy(source, target, **kwargs)
@@ -308,7 +308,7 @@ def test_promotion_refuses_staged_file_edits_during_backup(
             assert b"third" in data
             staged.write_bytes(data.replace(b"third", b"edits"))
 
-    monkeypatch.setattr(single_track, "copy_file_atomic", edit_during_backup)
+    monkeypatch.setattr(generations, "copy_file_atomic", edit_during_backup)
     with pytest.raises(
         RuntimeError, match="Staged transcript source changed during backup"
     ):
@@ -325,7 +325,7 @@ def test_promotion_refuses_staged_file_edits_during_backup(
 def test_promotion_pins_staged_files_until_each_copy(episode, monkeypatch):
     store, previous = episode
     raw = store.episode_chunks_dir / "chunk_000.json"
-    copy = single_track.copy_file_atomic
+    copy = generations.copy_file_atomic
 
     def edit_just_before_copy(source, target, **kwargs):
         if target == raw:
@@ -334,7 +334,7 @@ def test_promotion_pins_staged_files_until_each_copy(episode, monkeypatch):
             source.write_bytes(data.replace(b"new", b"bad"))
         copy(source, target, **kwargs)
 
-    monkeypatch.setattr(single_track, "copy_file_atomic", edit_just_before_copy)
+    monkeypatch.setattr(generations, "copy_file_atomic", edit_just_before_copy)
     with pytest.raises(OSError, match="Transcript source changed before read"):
         single_track.transcribe(store.url, RecordingBackend("new", "new"))
 

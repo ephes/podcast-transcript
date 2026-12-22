@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from podcast_transcript import single_track
+from podcast_transcript import generations, single_track, staging
 
 
 def stage_manifest(path, audio):
@@ -52,7 +52,7 @@ def test_unknown_matching_directory_survives(audio, damage):
         other = audio.podcast_dir / "other.json"
         marker.rename(other)
         marker.symlink_to(other)
-    single_track._remove_abandoned_staging(audio)
+    staging.remove_abandoned_staging(audio)
     assert (path / "sentinel").read_text() == "synthetic"
 
 
@@ -65,7 +65,7 @@ def test_owned_stage_and_symlink_contents_are_reclaimed(audio, tmp_path):
         (stage / "link").symlink_to(outside, target_is_directory=True)
     alias = audio.podcast_dir / ".replacement-symlink"
     alias.symlink_to(outside, target_is_directory=True)
-    single_track._remove_abandoned_staging(audio)
+    staging.remove_abandoned_staging(audio)
     assert not (audio.podcast_dir / ".replacement-killed").exists()
     assert not (audio.podcast_dir / ".backup-killed").exists()
     assert alias.is_symlink()
@@ -75,7 +75,7 @@ def test_owned_stage_and_symlink_contents_are_reclaimed(audio, tmp_path):
 def test_exchanged_stage_cannot_redirect_cleanup(audio, monkeypatch):
     path = make_stage(audio)
     moved = audio.podcast_dir / "moved-owned-stage"
-    read = single_track.load_control_json
+    read = staging.load_control_json
 
     # Exchange the named entry after ownership was read. Cleanup must stay bound
     # to the opened stage or refuse it, never traverse the replacement directory.
@@ -87,8 +87,8 @@ def test_exchanged_stage_cannot_redirect_cleanup(audio, monkeypatch):
             (path / "unrelated").write_text("keep")
         return result
 
-    monkeypatch.setattr(single_track, "load_control_json", exchange)
-    single_track._remove_abandoned_staging(audio)
+    monkeypatch.setattr(staging, "load_control_json", exchange)
+    staging.remove_abandoned_staging(audio)
     assert (path / "unrelated").read_text() == "keep"
 
 
@@ -102,14 +102,14 @@ def test_exchange_after_admission_does_not_redirect_descriptor_cleanup(
     outside = audio.podcast_dir / "unrelated"
     outside.mkdir()
     (outside / "keep").write_text("synthetic")
-    scandir = single_track.os.scandir
+    scandir = staging.os.scandir
     exchanged = False
 
     def exchange(directory):
         nonlocal exchanged
         if (
             isinstance(directory, int)
-            and single_track.os.fstat(directory).st_ino == inode
+            and staging.os.fstat(directory).st_ino == inode
             and not exchanged
         ):
             exchanged = True
@@ -121,8 +121,8 @@ def test_exchange_after_admission_does_not_redirect_descriptor_cleanup(
                 (path / "keep").write_text("synthetic")
         return scandir(directory)
 
-    monkeypatch.setattr(single_track.os, "scandir", exchange)
-    single_track._remove_abandoned_staging(audio)
+    monkeypatch.setattr(staging.os, "scandir", exchange)
+    staging.remove_abandoned_staging(audio)
     assert exchanged
     assert (path / "keep").read_text() == "synthetic"
     assert (outside / "keep").read_text() == "synthetic"
@@ -132,19 +132,19 @@ def test_new_pipeline_stages_have_ownership_manifests(episode, monkeypatch):
     from single_track_test import RecordingBackend
 
     store, _ = episode
-    copy = single_track.copy_file_atomic
+    copy = generations.copy_file_atomic
     seen = set()
 
     def verify(source, target, **kwargs):
         for path in (source, target):
             for parent in path.parents:
-                if parent.name.startswith(single_track.STAGING_PREFIXES):
+                if parent.name.startswith(staging.STAGING_PREFIXES):
                     marker = json.loads((parent / ".stage-owner.json").read_text())
                     assert marker == stage_manifest(parent, store)
                     seen.add(parent.name.split("-", 1)[0])
                     break
         copy(source, target, **kwargs)
 
-    monkeypatch.setattr(single_track, "copy_file_atomic", verify)
+    monkeypatch.setattr(generations, "copy_file_atomic", verify)
     single_track.transcribe(store.url, RecordingBackend("new", "new"))
     assert seen == {".replacement", ".backup"}

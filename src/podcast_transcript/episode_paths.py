@@ -17,6 +17,8 @@ TRANSCRIPT_OUTPUT_SUFFIXES = tuple(TRANSCRIPT_OUTPUT_LABELS)
 # Exports added after transcript generations were first cached and backed up.
 # Older generations lack them; they stay admitted and get them derived from DOTe.
 LATER_TRANSCRIPT_OUTPUT_SUFFIXES = (".srt",)
+# The previous complete generation, kept for ``--restore-last-success``.
+RECOVERY_DIRECTORY = ".previous-transcripts"
 # Preserve cache paths generated under the original 213-byte filename limit.
 CACHE_FILENAME_MAX_BYTES = 213
 READABLE_PREFIX_MAX_BYTES = CACHE_FILENAME_MAX_BYTES - max(
@@ -70,6 +72,17 @@ def get_cache_key(url: str) -> str:
     )
     digest = hashlib.sha256(get_cache_source(url).encode("utf-8")).hexdigest()
     return f"{stem}-{digest[:CACHE_KEY_HASH_LENGTH]}"
+
+
+def is_missing(path: Path) -> bool:
+    """Whether ``path`` is known to be absent; a failing check does not say so."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
 
 
 class EpisodePaths:

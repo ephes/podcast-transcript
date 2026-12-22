@@ -28,7 +28,10 @@ keep, and the plan for the current refactoring.
 | `backends`, `_mlx_worker` | whisper-cpp, MLX, Groq and Voxhelm |
 | `model_identity` | Fingerprint of a local model file or directory |
 | `dote_assembly` | Whisper chunks to DOTe chunks to the episode's DOTe |
-| `single_track` | One transcription run, chunk results, publication and recovery |
+| `prepared_audio` | Digests that bind transcripts and recovery copies to the audio |
+| `staging` | Private `.replacement-*` and `.backup-*` directories: ownership, resumption, removal |
+| `generations` | Published transcripts of an episode: inventory, backup, publication, restore |
+| `single_track` | One transcription run: settings in `cache.json`, episode lock, chunk results |
 | `transcript_validation` | Admission rules for Whisper and DOTe data |
 | `dote_export` | Export formats and the `dote-*` commands |
 | `safe_io`, `directories` | Durable file publication, bounded copies, owned commands |

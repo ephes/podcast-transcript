@@ -17,7 +17,7 @@ from .config import (
     check_ffmpeg,
     storage_roots,
 )
-from .episode_paths import EpisodePaths, TRANSCRIPT_OUTPUT_LABELS
+from .episode_paths import RECOVERY_DIRECTORY, TRANSCRIPT_OUTPUT_LABELS, EpisodePaths
 from .json_input import load_control_json
 
 
@@ -36,7 +36,7 @@ def show_cache(source: str) -> int:
         if not path.is_symlink() and path.is_file():
             print(f"{label}: {display_path(path)}")
             found = True
-    previous = episode.podcast_dir / ".previous-transcripts"
+    previous = episode.podcast_dir / RECOVERY_DIRECTORY
     print(
         "Previous transcripts:",
         display_path(previous)

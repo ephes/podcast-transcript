@@ -6,7 +6,7 @@ import shutil
 
 import pytest
 
-from podcast_transcript import audio, safe_io, single_track
+from podcast_transcript import audio, generations, safe_io, single_track
 from single_track_test import RecordingBackend
 
 
@@ -25,7 +25,7 @@ def prepared(tmp_path, monkeypatch):
 def published(store):
     return {
         p: p.read_bytes()
-        for p in [store.cache_metadata_path, *single_track._transcript_files(store)]
+        for p in [store.cache_metadata_path, *generations.transcript_files(store)]
     }
 
 
@@ -87,7 +87,7 @@ def test_interrupted_export_refresh_retries_before_reusing_dote(prepared, monkey
         raise RuntimeError("synthetic export failure")
 
     with monkeypatch.context() as patch:
-        patch.setattr(single_track, "_write_webvtt", fail_export)
+        patch.setattr(generations, "_write_webvtt", fail_export)
         with pytest.raises(RuntimeError, match="synthetic export failure"):
             single_track.transcribe(store.url, backend)
 
