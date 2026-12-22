@@ -1,7 +1,7 @@
 # Architecture
 
 How the code in `src/podcast_transcript/` is divided, which rules a change must
-keep, and the plan for the current refactoring.
+keep, and the record of the last larger refactoring.
 
 ## Rules that must survive every change
 
@@ -38,12 +38,12 @@ keep, and the plan for the current refactoring.
 | `safe_io`, `directories` | Durable file publication and bounded copies |
 | `input_admission`, `json_input` | Bounded reads of regular files and strict JSON |
 
-## Refactoring plan (December 2026)
+## Refactoring (December 2026)
 
 `single_track.py` (1391 lines) was changed in 62 of the last 150 commits that
 touched the package. It held five concerns that change for different reasons.
-Behaviour, file formats and commands stay as they are. Order: the parts with the
-clearest boundary and the most duplicated logic first.
+Behaviour, file formats and commands stayed as they were. Order: the parts with
+the clearest boundary and the most duplicated logic first. All four steps are done.
 
 1. **Local model fingerprint** (`model_identity`). Its limits lived in `audio`,
    the directory walk in `single_track`, and reading a file was a second mode of
@@ -52,6 +52,15 @@ clearest boundary and the most duplicated logic first.
    the cache nor a backend and can be read and tested alone.
 3. **Published generations.** Inventory, stage ownership, backup, restore and
    publication belong together. The run itself should only decide which of them
-   to use. The hashing of prepared audio exists twice with the same limits.
-4. **Owned commands.** `safe_io` mixes file publication with running ffmpeg and
-   whisper-cli, in one function of 250 lines.
+   to use. The hashing of prepared audio existed twice with the same limits.
+4. **Owned commands** (`commands`). `safe_io` mixed file publication with running
+   ffmpeg and whisper-cli, in one function of 250 lines.
+
+Left alone on purpose:
+
+- `Audio` in `audio` still prepares the audio and knows which transcripts to retire
+  when the audio changes. Both happen in one durable sequence, so a split would only
+  spread that sequence over two places.
+- `download` and `backends.remote_response` look alike, but one streams a source to a
+  file and the other bounds a whole request including the server's computing time.
+  Sharing code would couple their different limits and messages.

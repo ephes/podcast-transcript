@@ -189,7 +189,7 @@ class Settings:
         return seconds
 
     @staticmethod
-    def _command_timeout(raw: str | float, name: str) -> float:
+    def _positive_seconds(raw: str | float, name: str) -> float:
         try:
             seconds = float(raw)
         except (TypeError, ValueError, OverflowError):
@@ -200,13 +200,13 @@ class Settings:
 
     @property
     def media_timeout_seconds(self) -> float:
-        return self._command_timeout(
+        return self._positive_seconds(
             self.transcript_media_timeout, "TRANSCRIPT_MEDIA_TIMEOUT"
         )
 
     @property
     def local_transcription_timeout_seconds(self) -> float:
-        return self._command_timeout(
+        return self._positive_seconds(
             self.transcript_local_transcription_timeout,
             "TRANSCRIPT_LOCAL_TRANSCRIPTION_TIMEOUT",
         )
@@ -228,17 +228,9 @@ class Settings:
 
     @property
     def source_total_timeout_seconds(self) -> float:
-        try:
-            seconds = float(self.transcript_source_total_timeout)
-        except (TypeError, ValueError, OverflowError):
-            raise ValueError(
-                "TRANSCRIPT_SOURCE_TOTAL_TIMEOUT must be positive finite seconds."
-            ) from None
-        if not math.isfinite(seconds) or seconds <= 0:
-            raise ValueError(
-                "TRANSCRIPT_SOURCE_TOTAL_TIMEOUT must be positive finite seconds."
-            )
-        return seconds
+        return self._positive_seconds(
+            self.transcript_source_total_timeout, "TRANSCRIPT_SOURCE_TOTAL_TIMEOUT"
+        )
 
     @property
     def whisper_cpp_models_dir(self) -> Path:

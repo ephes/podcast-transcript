@@ -13,7 +13,7 @@ multiple formats.
 
 - `src/podcast_transcript/` – library + CLI entry points (`transcribe`, `dote-export`,
   `dote-reading-speed`)
-- `docs/architecture.md` – module responsibilities, compatibility rules, refactoring plan
+- `docs/architecture.md` – module responsibilities, compatibility rules
 - `tests/` – pytest suite
 - `pyproject.toml` / `uv.lock` – packaging + dependencies; pinned Python in `.python-version`
 
