@@ -1,0 +1,50 @@
+# Architecture
+
+How the code in `src/podcast_transcript/` is divided, which rules a change must
+keep, and the plan for the current refactoring.
+
+## Rules that must survive every change
+
+- The published files of an episode (`cache.json`, `source.json`,
+  `chunks/chunks.json`, chunk transcripts, exports, `.previous-transcripts`) and
+  unfinished `.replacement-*` stages of earlier versions stay readable.
+- `cache.json` is the completion claim. It is removed before published transcripts
+  change and written again last.
+- Only `transcribe`, `restore_last_success`, `settings` and `Settings` of the
+  package, and the three commands, are entry points. Other modules are internal,
+  but the public functions of `single_track` stay importable from there.
+
+## Modules
+
+| Module | Responsibility |
+| --- | --- |
+| `__init__` | `transcribe` command: options, backend selection, output, signals |
+| `inspection` | `--show-cache` and `--show-config`, without writing anything |
+| `config`, `runtime` | Settings from environment and `.env` |
+| `episode_paths` | Cache key and file names of an episode |
+| `audio` | Download, resample and split the source; cache of the prepared audio |
+| `backends`, `_mlx_worker` | whisper-cpp, MLX, Groq and Voxhelm |
+| `model_identity` | Fingerprint of a local model file or directory |
+| `single_track` | One transcription run, chunk results, publication and recovery |
+| `transcript_validation` | Admission rules for Whisper and DOTe data |
+| `dote_export` | Export formats and the `dote-*` commands |
+| `safe_io`, `directories` | Durable file publication, bounded copies, owned commands |
+| `input_admission`, `json_input` | Bounded reads of regular files and strict JSON |
+
+## Refactoring plan (December 2026)
+
+`single_track.py` (1391 lines) was changed in 62 of the last 150 commits that
+touched the package. It held five concerns that change for different reasons.
+Behaviour, file formats and commands stay as they are. Order: the parts with the
+clearest boundary and the most duplicated logic first.
+
+1. **Local model fingerprint** (`model_identity`). Its limits lived in `audio`,
+   the directory walk in `single_track`, and reading a file was a second mode of
+   the source audio copy, selected by flags.
+2. **DOTe assembly.** Converting Whisper chunks and combining them needs neither
+   the cache nor a backend and can be read and tested alone.
+3. **Published generations.** Inventory, stage ownership, backup, restore and
+   publication belong together. The run itself should only decide which of them
+   to use. The hashing of prepared audio exists twice with the same limits.
+4. **Owned commands.** `safe_io` mixes file publication with running ffmpeg and
+   whisper-cli, in one function of 250 lines.

@@ -55,29 +55,7 @@ logger = logging.getLogger(__name__)
 FFPROBE_TIMEOUT_SECONDS = 60.0
 # Encoder padding and container rounding stay far below this difference.
 SOURCE_SHORTFALL_WARNING_SECONDS = 5.0
-MODEL_MAX_BYTES = 64 * 1024**3
-MODEL_HASH_TIMEOUT_SECONDS = 3600.0
-MODEL_MAX_ENTRIES = 100_000
 RESAMPLED_MAX_BYTES = 2 * 1024**3
-
-
-class ModelBudget:
-    """One budget for enumeration and all reads in a model identity pass."""
-
-    def __init__(self):
-        self.remaining = MODEL_MAX_BYTES
-        self.deadline = monotonic() + MODEL_HASH_TIMEOUT_SECONDS
-        self.entries = 0
-
-    def check(self):
-        if monotonic() >= self.deadline:
-            raise RuntimeError("Local model exceeded model hashing elapsed budget.")
-
-    def admit_entry(self):
-        self.check()
-        self.entries += 1
-        if self.entries > MODEL_MAX_ENTRIES:
-            raise RuntimeError("Local model exceeded directory entry budget.")
 
 
 GENERATED_CHUNK_RE = re.compile(r"chunk_\d{3,}\.(?:mp3|wav)")
@@ -416,7 +394,9 @@ class Audio(EpisodePaths):
                 download(self.url, self.episode_path)
             else:
                 with atomic_output(self.episode_path) as tmp_path:
-                    self._read_local_source(Path(get_cache_source(self.url)), tmp_path)
+                    self._content_fingerprint(
+                        Path(get_cache_source(self.url)), copy_to=tmp_path
+                    )
 
     def make_sure_audio_file_is_resampled(self) -> None:
         """
@@ -663,57 +643,34 @@ class Audio(EpisodePaths):
             shutil.rmtree(split_dir, ignore_errors=True)
 
     @staticmethod
-    def _read_local_source(
-        path: Path,
-        target: Path | None = None,
-        *,
-        model: bool = False,
-        model_budget: ModelBudget | None = None,
-        dir_fd: int | None = None,
-    ) -> str:
-        """Hash/copy one admitted descriptor with source or model budgets."""
-        budget = (model_budget or ModelBudget()) if model else None
-        limit = budget.remaining if budget is not None else settings.source_max_bytes
-        deadline = (
-            budget.deadline
-            if budget is not None
-            else monotonic() + settings.source_total_timeout_seconds
-        )
-        label = "Local model" if model else "Local source"
-        byte_hint = (
-            "64 GiB model byte budget" if model else "TRANSCRIPT_SOURCE_MAX_BYTES"
-        )
-        time_hint = (
-            "model hashing elapsed budget"
-            if model
-            else "TRANSCRIPT_SOURCE_TOTAL_TIMEOUT"
-        )
+    def _content_fingerprint(path: Path, *, copy_to: Path | None = None) -> str:
+        """Hash the source audio within its limits, copying it to ``copy_to`` if given.
+
+        Hash and copy cover the same bytes, read through one admitted descriptor.
+        """
+        limit = settings.source_max_bytes
+        deadline = monotonic() + settings.source_total_timeout_seconds
 
         def check_deadline():
             if monotonic() >= deadline:
-                raise RuntimeError(f"{label} exceeded {time_hint}.")
-
-        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
-        if model:
-            flags |= getattr(os, "O_NOFOLLOW", 0)
-        try:
-            descriptor = os.open(path, flags, dir_fd=dir_fd)
-        except OSError:
-            if model:
                 raise RuntimeError(
-                    "Local model artifact could not be admitted."
-                ) from None
-            raise
+                    "Local source exceeded TRANSCRIPT_SOURCE_TOTAL_TIMEOUT."
+                )
+
+        def check_size(size: int):
+            if size > limit:
+                raise RuntimeError("Local source exceeded TRANSCRIPT_SOURCE_MAX_BYTES.")
+
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
         try:
             info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode):
-                raise RuntimeError(f"{label} must be a regular file.")
-            if info.st_size > limit:
-                raise RuntimeError(f"{label} exceeded {byte_hint}.")
+                raise RuntimeError("Local source must be a regular file.")
+            check_size(info.st_size)
             digest = hashlib.sha256()
             received = 0
             # Optional destination is owned staging, never an existing cache file.
-            with target.open("wb") if target is not None else nullcontext() as output:
+            with copy_to.open("wb") if copy_to is not None else nullcontext() as output:
                 while True:
                     check_deadline()
                     block = os.read(descriptor, min(1024 * 1024, limit - received + 1))
@@ -721,21 +678,14 @@ class Audio(EpisodePaths):
                     if not block:
                         break
                     received += len(block)
-                    if received > limit:
-                        raise RuntimeError(f"{label} exceeded {byte_hint}.")
+                    check_size(received)
                     digest.update(block)
-                    if budget is not None:
-                        budget.remaining -= len(block)
                     if output is not None:
                         output.write(block)
             check_deadline()
             return digest.hexdigest()
         finally:
             os.close(descriptor)
-
-    @staticmethod
-    def _content_fingerprint(path: Path, *, source_budget: bool = True) -> str:
-        return Audio._read_local_source(path, model=not source_budget)
 
     @property
     def source_metadata_path(self) -> Path:

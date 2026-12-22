@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from podcast_transcript import audio, single_track
+from podcast_transcript import audio, model_identity, single_track
 
 
 def test_directory_identity_remains_compatible(tmp_path):
@@ -26,7 +26,7 @@ def test_directory_identity_remains_compatible(tmp_path):
 def test_tree_has_one_byte_budget(tmp_path, monkeypatch):
     for name in ("a", "b", "c"):
         (tmp_path / name).write_bytes(b"1234")
-    monkeypatch.setattr(audio, "MODEL_MAX_BYTES", 10)
+    monkeypatch.setattr(model_identity, "MODEL_MAX_BYTES", 10)
     with pytest.raises(RuntimeError, match="[Mm]odel.*byte"):
         single_track.local_model_identity(tmp_path)
 
@@ -34,7 +34,7 @@ def test_tree_has_one_byte_budget(tmp_path, monkeypatch):
 def test_tree_enumeration_is_bounded_before_hashing(tmp_path, monkeypatch):
     for index in range(8):
         (tmp_path / str(index)).mkdir()  # Empty directories also cost traversal.
-    monkeypatch.setattr(audio, "MODEL_MAX_ENTRIES", 4, raising=False)
+    monkeypatch.setattr(model_identity, "MODEL_MAX_ENTRIES", 4)
     monkeypatch.setattr(os, "read", lambda *a: pytest.fail("read before admission"))
     with pytest.raises(RuntimeError, match="[Mm]odel.*entry"):
         single_track.local_model_identity(tmp_path)
@@ -50,8 +50,8 @@ def test_tree_has_one_deadline(tmp_path, monkeypatch):
         now[0] += 0.4
         return read(fd, size)
 
-    monkeypatch.setattr(audio, "MODEL_HASH_TIMEOUT_SECONDS", 1.0)
-    monkeypatch.setattr(audio, "monotonic", lambda: now[0])
+    monkeypatch.setattr(model_identity, "MODEL_HASH_TIMEOUT_SECONDS", 1.0)
+    monkeypatch.setattr(model_identity, "monotonic", lambda: now[0])
     monkeypatch.setattr(os, "read", elapsed)
     with pytest.raises(RuntimeError, match="[Mm]odel.*elapsed"):
         single_track.local_model_identity(tmp_path)
@@ -76,7 +76,7 @@ def test_tree_refusal_starts_no_inference(tmp_path, monkeypatch):
     monkeypatch.setattr(single_track.settings, "transcript_dir", store.base_dir)
     monkeypatch.setattr(audio.Audio, "prepare_audio_for_transcription", _fake_prepare)
     monkeypatch.setattr(audio, "get_audio_duration", lambda _: 1.0)
-    monkeypatch.setattr(audio, "MODEL_MAX_BYTES", 6)
+    monkeypatch.setattr(model_identity, "MODEL_MAX_BYTES", 6)
     monkeypatch.setattr(
         MLX, "transcribe", lambda *a: pytest.fail("refused model reached inference")
     )
@@ -90,7 +90,7 @@ def test_enumeration_consumes_deadline(tmp_path, monkeypatch):
     for index in range(10):
         (tmp_path / str(index)).mkdir()
     ticks = iter(range(100))
-    monkeypatch.setattr(audio, "MODEL_HASH_TIMEOUT_SECONDS", 4)
-    monkeypatch.setattr(audio, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(model_identity, "MODEL_HASH_TIMEOUT_SECONDS", 4)
+    monkeypatch.setattr(model_identity, "monotonic", lambda: next(ticks))
     with pytest.raises(RuntimeError, match="[Mm]odel.*elapsed"):
         single_track.local_model_identity(tmp_path)

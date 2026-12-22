@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from podcast_transcript import audio, backends, single_track
+from podcast_transcript import audio, backends, model_identity, single_track
 from single_track_test import _fake_prepare
 
 
@@ -73,9 +73,9 @@ def test_model_hash_budgets(tmp_path, monkeypatch, budget):
     path = tmp_path / "model"
     path.write_bytes(b"model")
     if budget == "size":
-        monkeypatch.setattr(audio, "MODEL_MAX_BYTES", 4, raising=False)
+        monkeypatch.setattr(model_identity, "MODEL_MAX_BYTES", 4)
     elif budget == "growth":
-        monkeypatch.setattr(audio, "MODEL_MAX_BYTES", 6, raising=False)
+        monkeypatch.setattr(model_identity, "MODEL_MAX_BYTES", 6)
         read = os.read
 
         def growing(fd, size):
@@ -86,6 +86,6 @@ def test_model_hash_budgets(tmp_path, monkeypatch, budget):
         monkeypatch.setattr(os, "read", growing)
     else:
         clock = iter([0, 0, 3601])
-        monkeypatch.setattr(audio, "monotonic", lambda: next(clock))
+        monkeypatch.setattr(model_identity, "monotonic", lambda: next(clock))
     with pytest.raises(RuntimeError, match="[Mm]odel"):
-        audio.Audio._content_fingerprint(path, source_budget=False)
+        single_track.local_model_identity(path)

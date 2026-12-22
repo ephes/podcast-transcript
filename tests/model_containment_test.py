@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from podcast_transcript import audio, backends, single_track
+from podcast_transcript import audio, backends, model_identity, single_track
 from single_track_test import _fake_prepare
 
 
@@ -52,10 +52,10 @@ def test_model_directory_exchange_is_refused_before_inference(
             if self.root and barrier == "enumerated":
                 exchange()
 
-    read_model = audio.Audio._read_local_source
+    read_model = model_identity._hash_model_file
 
     def exchange_at_leaf(path, *args, **kwargs):
-        if kwargs.get("model") and barrier == "leaf-open":
+        if barrier == "leaf-open":
             exchange()
         return read_model(path, *args, **kwargs)
 
@@ -83,9 +83,7 @@ def test_model_directory_exchange_is_refused_before_inference(
     monkeypatch.setattr(audio.Audio, "prepare_audio_for_transcription", _fake_prepare)
     monkeypatch.setattr(audio, "get_audio_duration", lambda _: 1.0)
     monkeypatch.setattr(os, "scandir", ExchangeAfterEnumeration)
-    monkeypatch.setattr(
-        audio.Audio, "_read_local_source", staticmethod(exchange_at_leaf)
-    )
+    monkeypatch.setattr(model_identity, "_hash_model_file", exchange_at_leaf)
     monkeypatch.setattr(os, "read", guarded_read)
     monkeypatch.setattr(
         backends.MLX,
