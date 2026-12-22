@@ -236,13 +236,12 @@ def _check_limits(
 ) -> None:
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("Command timeout must be positive finite seconds")
-    for name, limit in (
-        ("stdout", stdout_limit),
-        ("stderr", stderr_limit),
-        ("output", None if output_limit is None else output_limit[1]),
-    ):
-        if limit is None and name != "stderr":
-            continue
+    limits = [("stderr", stderr_limit)]
+    if stdout_limit is not None:
+        limits.insert(0, ("stdout", stdout_limit))
+    if output_limit is not None:
+        limits.append(("output", output_limit[1]))
+    for name, limit in limits:
         if type(limit) is not int or limit <= 0:
             raise ValueError(f"Command {name} limit must be positive integer bytes")
 

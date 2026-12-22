@@ -442,9 +442,7 @@ def test_probe_parent_exit_keeps_identity_until_pipe_cleanup(monkeypatch, captur
 @pytest.mark.parametrize(
     ("limit", "size"), [(7, 6), (7, 7), (7, 8), (128 * 1024, 4 * 1024 * 1024)]
 )
-def test_stderr_tail_preserves_split_utf8_with_bounded_copy_work(
-    monkeypatch, mocker, limit, size
-):
+def test_stderr_tail_preserves_split_utf8(monkeypatch, mocker, limit, size):
     payload = b"\xc3\xa9" + b"x" * (size - 2)
 
     class SplitPipe(BytesIO):
@@ -452,15 +450,6 @@ def test_stderr_tail_preserves_split_utf8_with_bounded_copy_work(
             # Put the two bytes of the first character in distinct blocks.
             return super().read(1 if self.tell() == 0 else size)
 
-    copied = 0
-
-    class MeasuredBuffer(bytearray):
-        def __add__(self, block):
-            nonlocal copied
-            copied += len(self) + len(block)
-            return super().__add__(block)
-
-    monkeypatch.setattr(commands, "bytearray", MeasuredBuffer, raising=False)
     process = mocker.MagicMock(stdout=None, stderr=SplitPipe(payload), returncode=7)
     process.__enter__.return_value = process
     mocker.patch.object(subprocess, "Popen", return_value=process)
@@ -482,4 +471,28 @@ def test_stderr_tail_preserves_split_utf8_with_bounded_copy_work(
         f"synthetic failed with exit code 7: {marker}"
         + retained.decode("utf-8", errors="replace")
     )
-    assert copied <= 2 * size
+
+
+def test_stderr_tail_keeps_the_blocks_it_was_given():
+    tail = commands._Tail(100)
+    blocks = [bytes([65 + index]) * 30 for index in range(10)]
+    for block in blocks:
+        tail.add(block)
+    # Copying the retained tail for every block would cost quadratic work.
+    kept = [b.obj if isinstance(b, memoryview) else b for b in tail.blocks]
+    assert len(kept) == 4
+    assert all(a is b for a, b in zip(kept, blocks[-4:]))
+    assert tail.tail() == b"".join(blocks)[-100:]
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, 2.5, None])
+def test_output_limit_is_validated_before_launch(mocker, tmp_path, limit):
+    launch = mocker.patch.object(subprocess, "Popen")
+    with pytest.raises(ValueError, match="output limit.*positive integer"):
+        commands.capture_checked(
+            ["never-started"],
+            description="synthetic",
+            timeout=10,
+            output_limit=(tmp_path / "output", limit),
+        )
+    launch.assert_not_called()
