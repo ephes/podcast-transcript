@@ -26,6 +26,7 @@ import httpx
 
 from .progress import print_progress
 
+from .commands import run_checked
 from .config import DEFAULT_MODELS, DEFAULT_PROCESSORS, private_mkdir, settings
 from .input_admission import file_generation
 from .transcript_validation import parse_dote_timecode, validate_whisper_transcript
@@ -33,7 +34,6 @@ from .safe_io import (
     LOCAL_TRANSCRIPT_MAX_BYTES,
     atomic_output,
     read_regular_bounded,
-    run_checked,
     write_text_atomic,
 )
 

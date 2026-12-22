@@ -34,7 +34,8 @@ keep, and the plan for the current refactoring.
 | `single_track` | One transcription run: settings in `cache.json`, episode lock, chunk results |
 | `transcript_validation` | Admission rules for Whisper and DOTe data |
 | `dote_export` | Export formats and the `dote-*` commands |
-| `safe_io`, `directories` | Durable file publication, bounded copies, owned commands |
+| `commands` | Run ffmpeg, ffprobe, whisper-cli and the MLX worker with limits; stop their process group |
+| `safe_io`, `directories` | Durable file publication and bounded copies |
 | `input_admission`, `json_input` | Bounded reads of regular files and strict JSON |
 
 ## Refactoring plan (December 2026)

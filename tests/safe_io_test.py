@@ -10,9 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from podcast_transcript import safe_io
+from podcast_transcript import commands, safe_io
 from podcast_transcript.audio import resample_audio
-from podcast_transcript.safe_io import run_checked
+from podcast_transcript.commands import run_checked
 
 
 @pytest.fixture
@@ -83,7 +83,7 @@ def test_command_cleanup_preserves_timeout(mocker, failing_cleanup_log):
         return None
 
     mocker.patch.object(
-        safe_io,
+        commands,
         "os",
         SimpleNamespace(
             name="posix",
@@ -95,14 +95,16 @@ def test_command_cleanup_preserves_timeout(mocker, failing_cleanup_log):
         ),
     )
     retire = mocker.patch.object(
-        safe_io, "_kill_owned_tree", side_effect=OSError("synthetic retirement failure")
+        commands,
+        "_kill_owned_tree",
+        side_effect=OSError("synthetic retirement failure"),
     )
     join = mocker.spy(threading.Thread, "join")
 
     with pytest.raises(
         RuntimeError, match="synthetic timed out after 10 seconds: bounded diagnostic"
     ):
-        safe_io.capture_checked(["synthetic"], description="synthetic", timeout=10)
+        commands.capture_checked(["synthetic"], description="synthetic", timeout=10)
 
     retire.assert_called_once_with(process)
     process.__exit__.assert_called_once()
@@ -148,7 +150,7 @@ def test_capture_retires_child_when_drain_worker_construction_fails(
     monkeypatch.setattr(threading, "Thread", construct_drain_worker)
 
     with pytest.raises(RuntimeError) as raised:
-        safe_io.capture_checked(
+        commands.capture_checked(
             [sys.executable, "-c", "import time; time.sleep(30)"],
             description="synthetic",
             timeout=10,
@@ -200,7 +202,7 @@ def test_capture_reports_pipe_close_faults(
     )
 
     with pytest.raises(RuntimeError, match=f"synthetic {diagnostic}"):
-        safe_io.capture_checked(
+        commands.capture_checked(
             [sys.executable, "-c", "pass"], description="synthetic", timeout=10
         )
 
@@ -249,7 +251,7 @@ child.wait()
             monkeypatch.setattr(threading.Thread, "join", interrupted)
         return process
 
-    monkeypatch.setattr("podcast_transcript.safe_io.subprocess.Popen", launch)
+    monkeypatch.setattr("podcast_transcript.commands.subprocess.Popen", launch)
     # raising=False lets the timeout regression run against the original code.
     monkeypatch.setattr(
         "podcast_transcript.config.settings.transcript_media_timeout",
@@ -359,10 +361,10 @@ def test_completed_leader_retires_pipe_detached_descendants(
         args = [sys.executable, "-c", parent, child, str(ready), str(survived)]
         if status:
             with pytest.raises(RuntimeError, match="exit code 7"):
-                safe_io.capture_checked(args, description="Synthetic tree", timeout=5)
+                commands.capture_checked(args, description="Synthetic tree", timeout=5)
         else:
             assert (
-                safe_io.capture_checked(args, description="Synthetic tree", timeout=5)
+                commands.capture_checked(args, description="Synthetic tree", timeout=5)
                 == b""
             )
         assert ready.exists()

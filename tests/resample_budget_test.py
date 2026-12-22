@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from podcast_transcript import audio, safe_io, single_track
+from podcast_transcript import audio, single_track
 from single_track_test import RecordingBackend
 
 
@@ -53,7 +53,7 @@ def test_growing_resample_is_stopped_before_command_deadline(
         processes.append(process)
         return process
 
-    monkeypatch.setattr(safe_io.subprocess, "Popen", launch)
+    monkeypatch.setattr(subprocess, "Popen", launch)
     started = time.monotonic()
     with pytest.raises(RuntimeError, match="output byte limit"):
         audio.resample_audio(tmp_path / "source.mp3", target)

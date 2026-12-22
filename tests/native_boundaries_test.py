@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from podcast_transcript import audio, backends, safe_io, single_track
+from podcast_transcript import audio, backends, commands, single_track
 
 
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
@@ -169,7 +169,7 @@ def test_probe_small_success_failure_and_timeout(monkeypatch, tmp_path):
 
 
 def test_failure_signals_group_before_reaping_leader(monkeypatch):
-    cleanup = safe_io._kill_owned_tree
+    cleanup = commands._kill_owned_tree
     calls = []
 
     def retire_unreaped(process):
@@ -177,9 +177,9 @@ def test_failure_signals_group_before_reaping_leader(monkeypatch):
         calls.append(process)
         cleanup(process)
 
-    monkeypatch.setattr(safe_io, "_kill_owned_tree", retire_unreaped)
+    monkeypatch.setattr(commands, "_kill_owned_tree", retire_unreaped)
     with pytest.raises(RuntimeError, match="exit code 7"):
-        safe_io.capture_checked(
+        commands.capture_checked(
             [sys.executable, "-c", "import sys;sys.exit(7)"],
             description="synthetic",
             timeout=10,
@@ -212,21 +212,21 @@ def test_capture_shares_deadline_between_startup_and_exit(mocker, startup, exit_
     mocker.patch.object(time, "monotonic", side_effect=lambda: now)
     mocker.patch.object(subprocess, "Popen", side_effect=launch)
     mocker.patch.object(
-        safe_io,
+        commands,
         "os",
         SimpleNamespace(
             name="posix", waitid=observe_exit, P_PID=1, WEXITED=2, WNOWAIT=4, WNOHANG=8
         ),
     )
-    cleanup = mocker.patch.object(safe_io, "_kill_owned_tree", side_effect=retire)
+    cleanup = mocker.patch.object(commands, "_kill_owned_tree", side_effect=retire)
 
     cmd = ["synthetic-probe"]
     if startup + exit_delay >= 10:
         with pytest.raises(RuntimeError, match="synthetic timed out after 10 seconds"):
-            safe_io.capture_checked(cmd, description="synthetic", timeout=10)
+            commands.capture_checked(cmd, description="synthetic", timeout=10)
     else:
         assert (
-            safe_io.capture_checked(cmd, description="synthetic", timeout=10)
+            commands.capture_checked(cmd, description="synthetic", timeout=10)
             == b"complete"
         )
     cleanup.assert_called_once_with(process)
@@ -248,13 +248,13 @@ def test_windows_taskkill_failure_reaps_child_and_preserves_capture_error(
     process.__enter__.return_value = process
     process.poll.return_value = None
     mocker.patch.object(subprocess, "Popen", return_value=process)
-    mocker.patch.object(safe_io, "os", SimpleNamespace(name="nt"))
+    mocker.patch.object(commands, "os", SimpleNamespace(name="nt"))
     taskkill = mocker.patch.object(subprocess, "run", side_effect=taskkill_error)
     output = tmp_path / "output"
     output.write_bytes(b"too large")
 
     with pytest.raises(RuntimeError, match="synthetic reached output byte limit"):
-        safe_io.capture_checked(
+        commands.capture_checked(
             ["synthetic"], description="synthetic", timeout=10, output_limit=(output, 1)
         )
 
@@ -276,7 +276,7 @@ def test_capture_requires_owned_kqueue_exit_observation(mocker, observation):
     process = mocker.MagicMock(pid=123, returncode=None, stdout=None, stderr=None)
     process.__enter__.return_value = process
     mocker.patch.object(subprocess, "Popen", return_value=process)
-    mocker.patch.object(safe_io, "os", SimpleNamespace(name="posix"))
+    mocker.patch.object(commands, "os", SimpleNamespace(name="posix"))
     clock = mocker.patch.object(time, "monotonic", return_value=0.0)
     queue = mocker.Mock()
     registration = object()
@@ -289,8 +289,8 @@ def test_capture_requires_owned_kqueue_exit_observation(mocker, observation):
         KQ_EV_ERROR=16384,
         KQ_NOTE_EXIT=1 << 31,
     )
-    mocker.patch.object(safe_io, "sys", SimpleNamespace(platform="darwin"))
-    mocker.patch.object(safe_io, "select", kqueue)
+    mocker.patch.object(commands, "sys", SimpleNamespace(platform="darwin"))
+    mocker.patch.object(commands, "select", kqueue)
 
     def event(*, pid=123, filter_id=kqueue.KQ_FILTER_PROC, flags=0, fflags=0, data=0):
         return SimpleNamespace(
@@ -326,14 +326,14 @@ def test_capture_requires_owned_kqueue_exit_observation(mocker, observation):
         owned.returncode = 0
 
     queue.control.side_effect = control
-    cleanup = mocker.patch.object(safe_io, "_kill_owned_tree", side_effect=retire)
+    cleanup = mocker.patch.object(commands, "_kill_owned_tree", side_effect=retire)
     cmd = ["synthetic-probe"]
     if observation == "late-esrch":
         with pytest.raises(RuntimeError, match="Could not observe owned command exit"):
-            safe_io.capture_checked(cmd, description="synthetic", timeout=0.09)
+            commands.capture_checked(cmd, description="synthetic", timeout=0.09)
     else:
         assert (
-            safe_io.capture_checked(cmd, description="synthetic", timeout=0.09) == b""
+            commands.capture_checked(cmd, description="synthetic", timeout=0.09) == b""
         )
     waits = [call.args[2] for call in queue.control.call_args_list]
     expected_waits = {
@@ -354,7 +354,7 @@ def test_capture_requires_owned_kqueue_exit_observation(mocker, observation):
 @pytest.mark.parametrize("timeout", [0, -1, float("inf"), float("nan")])
 def test_probe_capture_requires_finite_timeout(timeout):
     with pytest.raises(ValueError, match="positive finite"):
-        safe_io.capture_checked(
+        commands.capture_checked(
             ["never-started"], description="synthetic", timeout=timeout
         )
 
@@ -366,7 +366,7 @@ def test_capture_limits_are_validated_before_launch(mocker, stream, limit):
         subprocess, "Popen", side_effect=AssertionError("unexpected process launch")
     )
     with pytest.raises(ValueError, match=rf"{stream} limit.*positive integer"):
-        safe_io.capture_checked(
+        commands.capture_checked(
             ["never-started"],
             description="synthetic",
             timeout=10,
@@ -378,7 +378,7 @@ def test_capture_limits_are_validated_before_launch(mocker, stream, limit):
 
 def test_capture_discards_stdout_and_keeps_small_stderr_tail():
     with pytest.raises(RuntimeError, match=r"exit code 7: \[stderr truncated\]\ntail$"):
-        safe_io.capture_checked(
+        commands.capture_checked(
             [
                 sys.executable,
                 "-c",
@@ -432,9 +432,9 @@ def test_probe_parent_exit_keeps_identity_until_pipe_cleanup(monkeypatch, captur
         cleaned.set()
         owned.returncode = -1
 
-    monkeypatch.setattr(safe_io, "_kill_owned_tree", cleanup)
+    monkeypatch.setattr(commands, "_kill_owned_tree", cleanup)
     with pytest.raises(RuntimeError, match="timed out"):
-        run = safe_io.capture_checked if capture else safe_io.run_checked
+        run = commands.capture_checked if capture else commands.run_checked
         run(["synthetic-probe"], description="synthetic probe", timeout=0.05)
     assert cleaned.is_set()
 
@@ -460,14 +460,14 @@ def test_stderr_tail_preserves_split_utf8_with_bounded_copy_work(
             copied += len(self) + len(block)
             return super().__add__(block)
 
-    monkeypatch.setattr(safe_io, "bytearray", MeasuredBuffer, raising=False)
+    monkeypatch.setattr(commands, "bytearray", MeasuredBuffer, raising=False)
     process = mocker.MagicMock(stdout=None, stderr=SplitPipe(payload), returncode=7)
     process.__enter__.return_value = process
     mocker.patch.object(subprocess, "Popen", return_value=process)
-    monkeypatch.setattr(safe_io, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(commands, "os", SimpleNamespace(name="nt"))
 
     with pytest.raises(RuntimeError) as raised:
-        safe_io.capture_checked(
+        commands.capture_checked(
             ["synthetic"],
             description="synthetic",
             timeout=10,
@@ -476,7 +476,7 @@ def test_stderr_tail_preserves_split_utf8_with_bounded_copy_work(
             stderr_tail=True,
         )
 
-    retained = payload[-min(limit, safe_io.STDERR_TAIL_CHARS) :]
+    retained = payload[-min(limit, commands.STDERR_TAIL_CHARS) :]
     marker = "[stderr truncated]\n" if size > limit else ""
     assert str(raised.value) == (
         f"synthetic failed with exit code 7: {marker}"

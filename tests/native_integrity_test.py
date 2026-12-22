@@ -4,13 +4,14 @@ import io
 import json
 import subprocess
 import sys
+import tempfile
 import tracemalloc
 import wave
 from pathlib import Path
 
 import pytest
 
-from podcast_transcript import backends, safe_io
+from podcast_transcript import backends, commands
 
 
 def wav_bytes(*, channels=1, rate=16000, width=2, frames=80):
@@ -155,7 +156,7 @@ def test_native_stderr_uses_bounded_memory_tail(monkeypatch, hang):
     def no_disk_spool(*a, **kw):
         pytest.fail("native stderr must not spool to disk")
 
-    monkeypatch.setattr(safe_io.tempfile, "TemporaryFile", no_disk_spool)
+    monkeypatch.setattr(tempfile, "TemporaryFile", no_disk_spool)
     script = (
         "import sys,time; sys.stderr.buffer.write(b'x'*5000000+b'\\nlast-synthetic-diagnostic\\n');sys.stderr.flush();"
         + ("time.sleep(30)" if hang else "sys.exit(7)")
@@ -168,7 +169,7 @@ def test_native_stderr_uses_bounded_memory_tail(monkeypatch, hang):
         with pytest.raises(
             RuntimeError, match="timed out" if hang else "exit code 7"
         ) as error:
-            safe_io.run_checked(
+            commands.run_checked(
                 [sys.executable, "-c", script],
                 description="Synthetic native tool",
                 timeout=2 if hang else 10,
@@ -187,7 +188,7 @@ def test_native_stderr_uses_bounded_memory_tail(monkeypatch, hang):
 
 
 def test_native_stdout_remains_discarded():
-    safe_io.run_checked(
+    commands.run_checked(
         [sys.executable, "-c", "import sys;sys.stdout.buffer.write(b'x'*1000000)"],
         description="Synthetic native output",
         timeout=10,
@@ -197,7 +198,7 @@ def test_native_stdout_remains_discarded():
 def test_line_truncation_is_explicit():
     script = "import sys;sys.stderr.write(''.join(f'diagnostic-{i}\\n' for i in range(50)));sys.exit(7)"
     with pytest.raises(RuntimeError) as error:
-        safe_io.run_checked(
+        commands.run_checked(
             [sys.executable, "-c", script],
             description="Synthetic line diagnostics",
             timeout=10,
