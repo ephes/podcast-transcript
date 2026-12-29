@@ -138,6 +138,12 @@ def check_whisper_tools(model_path: Path) -> None:
         raise RuntimeError(
             "whisper-cli was not found on PATH. Install whisper.cpp to use --backend whisper-cpp."
         )
+    if not model_path.exists():
+        raise RuntimeError(
+            f"The whisper-cpp model file {display_path(model_path)} does not exist. "
+            "Select another one with --model or download it from "
+            "https://huggingface.co/ggerganov/whisper.cpp"
+        )
     if model_path.is_symlink() or not model_path.is_file():
         raise RuntimeError(
             f"Expected a regular whisper-cpp model file at {display_path(model_path)}."
@@ -356,6 +362,12 @@ def transcribe_cli():
             sys.exit("Inspection failed. Check the configuration and cache paths.")
         sys.exit(status)
 
+    try:
+        # Everything below needs the settings, the error report included.
+        from .runtime import settings as _settings  # noqa: F401
+    except (RuntimeError, OSError) as error:
+        sys.exit(f"Invalid configuration: {display_path(error)}")
+
     result_fd = _divert_stdout_to_stderr() if args.json else None
     console = Console(stderr=args.json)
     try:
@@ -437,17 +449,20 @@ def _run(args: argparse.Namespace, backend_choices: tuple[str, ...], console: Co
             console.print("MLX backend dependencies are not installed.", style="red")
             console.print(
                 'Install them with: pip install "podcast-transcript[mlx]" '
-                'or uv pip install "podcast-transcript[mlx]".',
+                'or uv tool install "podcast-transcript[mlx]".',
                 markup=False,
+                soft_wrap=True,
             )
             console.print(
                 'In a checkout of this repo: uv pip install -e ".[mlx]" '
                 "or uv sync (or uv sync --extra mlx).",
                 markup=False,
+                soft_wrap=True,
             )
             console.print(
-                'Or run without installing: uvx --from "podcast-transcript[mlx]" transcribe --backend mlx <audio_source>.',
+                'Or run without installing: uvx --from "podcast-transcript[mlx]" transcribe --backend mlx <audio_source>',
                 markup=False,
+                soft_wrap=True,
             )
             console.print("Note: MLX runs on macOS on Apple Silicon.", style="dim")
             exit(1)

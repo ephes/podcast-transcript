@@ -80,3 +80,13 @@ def test_control_json_error_names_marker_without_values(tmp_path, marker):
         load_control_json(path)
     assert f"in {marker};" in str(caught.value)
     assert "private-value" not in str(caught.value)
+
+
+def test_dote_syntax_error_names_its_position(tmp_path):
+    path = tmp_path / "corrected.dote.json"
+    path.write_text('{"lines": [\n  {"text": "private-text"\n   "startTime": ""}]}')
+    with pytest.raises(ValueError) as error:
+        load_dote(path)
+    assert str(error.value) == (
+        "Invalid DOTe JSON in corrected.dote.json: line 3, column 4."
+    )

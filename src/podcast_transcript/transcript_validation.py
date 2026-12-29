@@ -1,5 +1,6 @@
 """Shared admission rules for backend transcripts and cached DOTe artifacts."""
 
+import json
 import math
 import re
 from collections.abc import Iterator
@@ -176,6 +177,11 @@ def _read_dote_json(path: Path, snapshot: bytes | None = None) -> object:
     snapshot = _read_transcript(path, "DOTe transcript", snapshot=snapshot)
     try:
         return loads_unique(snapshot.decode("utf-8"))
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            f"Invalid DOTe JSON in {path.name}: "
+            f"line {error.lineno}, column {error.colno}."
+        ) from None
     except (ValueError, UnicodeError, RecursionError):
         raise ValueError(f"Invalid DOTe JSON in {path.name}.") from None
 

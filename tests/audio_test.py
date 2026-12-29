@@ -768,3 +768,29 @@ def test_source_duration_comparison(
     monkeypatch.setattr(audio_module, "get_audio_duration", duration)
     audio.make_sure_audio_file_is_resampled()
     assert bool(caplog.records) == warns
+
+
+def test_unusable_download_names_refresh_source(audio, mock_http, mocker):
+    from podcast_transcript import transcribe
+    from single_track_test import RecordingBackend
+
+    routes, seen = mock_http
+    routes[audio.url] = httpx.Response(200, content=b"<html>Maintenance</html>")
+    mocker.patch.object(settings, "transcript_dir", audio.base_dir)
+    backend = RecordingBackend("model", "text")
+    for _ in range(2):  # The second run reuses the error page.
+        with pytest.raises(RuntimeError, match="--refresh-source") as error:
+            transcribe(audio.url, backend)
+        # The reason is not buried under the build configuration of ffmpeg.
+        assert "Invalid data found" in str(error.value)
+        assert "--prefix" not in str(error.value)
+    assert seen == [audio.url]
+
+
+def test_unusable_local_source_does_not_mention_a_download(tmp_path):
+    source = tmp_path / "notes.mp3"
+    source.write_text("no audio")
+    local = audio_module.Audio(base_dir=tmp_path / "cache", url=str(source))
+    with pytest.raises(RuntimeError, match="Resampling") as error:
+        local.prepare_audio_for_transcription()
+    assert "--refresh-source" not in str(error.value)

@@ -40,7 +40,8 @@ A simple command-line tool to generate transcripts for podcast episodes or other
 - [ffmpeg](https://ffmpeg.org/) installed and available in your system’s PATH for transcription.
   `--help`, `--version` and `--restore-last-success` work without it.
 - For the default `whisper-cpp` backend: `whisper-cli` on PATH and a model file, by name in
-  `TRANSCRIPT_HOME/whisper-cpp-models` or as an absolute path (see [Configuration](#configuration)).
+  `TRANSCRIPT_HOME/whisper-cpp-models` or as an absolute path. See
+  [Download a Whisper Model](#download-a-whisper-model).
 - Local `whisper-cpp` and MLX backends need no API credentials. Only `--backend groq` requires
   a [Groq API key](https://groq.com/); `--backend voxhelm` requires a Voxhelm API base and key.
 
@@ -60,8 +61,10 @@ uv tool install podcast-transcript
 
 ```shell
 pip install "podcast-transcript[mlx]"
-# or
-uv pip install "podcast-transcript[mlx]"
+# or as an isolated command-line tool:
+pipx install --force "podcast-transcript[mlx]"
+# or:
+uv tool install "podcast-transcript[mlx]"
 ```
 
 For a one-shot run without a persistent tool installation:
@@ -72,11 +75,29 @@ uvx --from podcast-transcript transcribe <audio_source>
 uvx --from "podcast-transcript[mlx]" transcribe --backend mlx <audio_source>
 ```
 
-Example (pin Python + package version):
+Example (pin the Python version):
 
 ```shell
-time TRANSCRIPT_LANGUAGE=de uvx --python python3.14.2 --from "podcast-transcript[mlx]==0.1.5" transcribe --backend mlx https://d2mmy4gxasde9x.cloudfront.net/cast_audio/pp_67.mp3
+time TRANSCRIPT_LANGUAGE=de uvx --python 3.14 --from "podcast-transcript[mlx]" transcribe --backend mlx https://d2mmy4gxasde9x.cloudfront.net/cast_audio/pp_67.mp3
 ```
+
+### Download a Whisper Model
+
+The default `whisper-cpp` backend needs a model file from
+[ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) in the transcript home
+directory. The default model has about 3 GB:
+
+```shell
+mkdir -p ~/.podcast-transcripts/whisper-cpp-models
+curl -fL -o ~/.podcast-transcripts/whisper-cpp-models/ggml-large-v3.bin \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin
+```
+
+Smaller models such as `ggml-base.bin` (about 150 MB) are faster but make more mistakes. Select one with
+`--model ggml-base.bin`. The model must be a file, not a symlink.
+
+`transcribe --show-config` then reports `Tool preflight: OK`. The MLX backend downloads its model
+on the first run.
 
 ## Configuration
 
@@ -129,7 +150,7 @@ are preserved when control admission fails.
 Set these variables when using `--backend voxhelm`:
 
 ```shell
-export VOXHELM_API_BASE=https://voxhelm.home.xn--wersdrfer-47a.de
+export VOXHELM_API_BASE=https://voxhelm.example.org
 export VOXHELM_API_KEY=your_voxhelm_token_here
 ```
 
@@ -231,7 +252,8 @@ are refused before source publication or subsequent audio preparation. If suppli
 must be written completely to the staging file before the download can be published. Rejected
 downloads close their response and remove partial files, preserving any existing target.
 A normal cache hit makes no source request. If the publisher replaced the audio at the
-same URL or an older run cached a fragment, use the original full URL with this option.
+same URL, an older run cached a fragment or the server sent an error page instead of the
+audio, use the original full URL with this option.
 
 ```shell
 transcribe --refresh-source https://example.org/episode.mp3
@@ -349,15 +371,22 @@ transcribe --backend=mlx https://d2mmy4gxasde9x.cloudfront.net/cast_audio/pp_53.
 
 Or if you want to use a remote Voxhelm service:
 ```shell
-VOXHELM_API_BASE=https://voxhelm.home.xn--wersdrfer-47a.de \
+VOXHELM_API_BASE=https://voxhelm.example.org \
 VOXHELM_API_KEY=your_voxhelm_token_here \
 transcribe --backend=voxhelm https://d2mmy4gxasde9x.cloudfront.net/cast_audio/pp_53.mp3
 ```
 
 ### Export an edited DOTe transcript
 
-Copy the episode’s `episode.dote.json` to `corrected.dote.json` and edit the cue text.
-To regenerate subtitles from your corrections, run:
+Create a copy of the episode’s `episode.dote.json` for your corrections. The original is a single
+line in which `ü` appears as `\u00fc`. This command (Python 3.9 or newer) writes one field per line
+with readable characters:
+
+```shell
+python3 -m json.tool --no-ensure-ascii episode.dote.json corrected.dote.json
+```
+
+Then edit the cue text in `corrected.dote.json`. To regenerate subtitles from your corrections, run:
 
 ```shell
 dote-export corrected.dote.json --format srt corrected.srt
@@ -379,7 +408,8 @@ is 0 within the limit, 4 for violations, 1 for an input error and 2 for invalid 
 
 Choose `podlove`, `vtt`, `srt`, `txt` or `notes` for Podlove JSON, WebVTT, SubRip,
 plain text or timestamped conversation notes. The command works offline with just the DOTe file. A successful export
-replaces the destination and prints its path. An invalid transcript or a destination
+replaces the destination and prints its path. For a JSON syntax error the message names the line
+and column. An invalid transcript or a destination
 that refers to the source file exits with an error and preserves the existing files. If the
 new file is already in place but its directory cannot be synced, the command exits
 with status 3: the export is visible but may not survive a crash.

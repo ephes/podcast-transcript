@@ -1376,3 +1376,9 @@ def test_processor_count_replaces_older_whisper_transcripts(
     assert text.read_text() == "1 parts\n1 parts"
     kept = store.podcast_dir / ".previous-transcripts" / text.name
     assert kept.read_text() == "4 parts\n4 parts"
+
+
+def test_restore_without_previous_transcripts_says_so(audio, mocker):
+    mocker.patch.object(single_track.settings, "transcript_dir", audio.base_dir)
+    with pytest.raises(RuntimeError, match="no previous transcripts to restore"):
+        single_track.restore_last_success(audio.url)

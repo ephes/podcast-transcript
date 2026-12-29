@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 
@@ -49,6 +50,12 @@ def test_cli_mlx_missing_deps_shows_actionable_message(monkeypatch, capsys):
     assert "podcast-transcript[mlx]" in normalized
     assert "uv sync" in normalized
     assert "--extra" in normalized
+    # A command broken over two lines cannot be copied.
+    for command in (
+        'uv tool install "podcast-transcript[mlx]"',
+        'uvx --from "podcast-transcript[mlx]" transcribe --backend mlx',
+    ):
+        assert command in combined
 
 
 @pytest.mark.parametrize("value", [None, ""])
@@ -813,3 +820,47 @@ def test_cli_refresh_source(monkeypatch, mocker, whisper_files):
         podcast_transcript.transcribe_cli()
     assert exc.value.code == 0
     pipeline.assert_called_once_with(url, mocker.ANY, refresh_source=True)
+
+
+@pytest.mark.parametrize(
+    ("dotenv", "directory", "message"),
+    [
+        (
+            "GROQ_API_KEY=first-token\nGROQ_API_KEY=second-token",
+            "out",
+            "Duplicate dotenv key: GROQ_API_KEY.",
+        ),
+        ("", "file/out", "file"),
+    ],
+)
+@pytest.mark.parametrize("arguments", [[], ["--json"], ["--restore-last-success"]])
+def test_unusable_configuration_is_reported_in_one_line(
+    tmp_path, monkeypatch, dotenv, directory, message, arguments
+):
+    (tmp_path / "file").touch()
+    (tmp_path / ".env").write_text(dotenv)
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path))
+    monkeypatch.setenv("TRANSCRIPT_DIR", str(tmp_path / directory))
+    result = inspect_cli(*arguments, "episode.mp3")
+    assert result.returncode == 1
+    assert result.stdout == ""
+    (line,) = result.stderr.splitlines()
+    assert line.startswith("Invalid configuration: ")
+    assert message in line
+    assert "-token" not in line
+
+
+def test_missing_whisper_model_names_the_download(tmp_path, monkeypatch):
+    from podcast_transcript import check_whisper_tools
+
+    monkeypatch.setattr(shutil, "which", lambda name: name)
+    model = tmp_path / "ggml-large-v3.bin"
+    with pytest.raises(RuntimeError, match="does not exist") as error:
+        check_whisper_tools(model)
+    assert str(model) in str(error.value)
+    assert "https://huggingface.co/ggerganov/whisper.cpp" in str(error.value)
+    # A link to an existing file is a different problem.
+    (tmp_path / "real.bin").touch()
+    model.symlink_to("real.bin")
+    with pytest.raises(RuntimeError, match="Expected a regular"):
+        check_whisper_tools(model)

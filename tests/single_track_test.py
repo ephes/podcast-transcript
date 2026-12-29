@@ -46,6 +46,7 @@ def test_resample_audio(mocker, audio):
     cmd = mock_media_command.call_args.args[0]
     assert cmd[:-1] == [
         "ffmpeg",
+        "-hide_banner",
         "-i",
         str(input_path),
         "-ar",

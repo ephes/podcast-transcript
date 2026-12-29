@@ -405,7 +405,9 @@ def _admit_recovery(
         os.replace(displaced, recovery.podcast_dir)
         sync_directory(audio.podcast_dir)
     if recovery.podcast_dir.is_symlink() or not recovery.podcast_dir.is_dir():
-        raise RuntimeError("No admitted last-success recovery generation.")
+        raise RuntimeError(
+            "There are no previous transcripts to restore for this source."
+        )
     if recovery.episode_chunks_dir.is_symlink():
         raise RuntimeError("Recovery chunks must not be a symlink.")
     manifest = load_control_json(recovery.podcast_dir / RECOVERY_MANIFEST)

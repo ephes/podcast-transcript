@@ -262,6 +262,7 @@ def resample_audio(input_path: Path, output_path: Path) -> None:
         run_checked(
             [
                 "ffmpeg",
+                "-hide_banner",
                 "-i",
                 str(input_path),
                 "-ar",
@@ -605,6 +606,7 @@ class Audio(EpisodePaths):
             run_checked(
                 [
                     "ffmpeg",
+                    "-hide_banner",
                     "-i",
                     str(self.resampled_episode_path),
                     "-f",
@@ -792,5 +794,15 @@ class Audio(EpisodePaths):
         if changed or self.refresh_source or interrupted:
             return self._prepare_changed_source(interrupted=interrupted)
         self.make_sure_audio_file_exists()
-        self.make_sure_audio_file_is_resampled()
+        try:
+            self.make_sure_audio_file_is_resampled()
+        except RuntimeError as error:
+            if not self._is_http_url or self.resampled_episode_path.exists():
+                raise
+            # A normal retry reuses the download, whatever the server sent.
+            raise RuntimeError(
+                f"{error}\nThe downloaded file is kept for the next run. If it is "
+                "damaged or not audio, for example an error page, run the same "
+                "command with --refresh-source to download it again."
+            ) from error
         return self.split_into_chunks()

@@ -581,6 +581,7 @@ class WhisperCpp:
             run_checked(
                 [
                     "ffmpeg",
+                    "-hide_banner",
                     "-i",
                     str(input_path),
                     "-ar",
@@ -619,8 +620,10 @@ class WhisperCpp:
             try:
                 result = self.read_native_transcript(tmp_json_path)
             except FileNotFoundError:
+                # whisper-cli prints its usage and exits with 0 in this case.
                 raise RuntimeError(
-                    f"Expected output was not created: {json_path}"
+                    "whisper-cli ended without writing a transcript. Check that it "
+                    f"supports the language {self.language!r}, for example en or de."
                 ) from None
         return result
 

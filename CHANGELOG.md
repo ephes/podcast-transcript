@@ -42,6 +42,18 @@ Unreleased
 
 ### Fixes
 
+- Print one line for an invalid `.env` file or an unusable transcript directory. Before, `transcribe` ended with two Python tracebacks.
+
+- Mention `--refresh-source` when a downloaded file cannot be converted. Before, every retry failed on the same cached file, for example an error page, without saying how to download it again.
+
+- Name the language when whisper-cli ends without a transcript, as it does for `--language deutsch`. Before, the message only named a missing temporary file.
+
+- Leave out the ffmpeg version banner, which hid the reason when a source could not be converted.
+
+- Say where to download a missing whisper-cpp model, that `--restore-last-success` found nothing to restore, and at which line and column an edited DOTe file is invalid JSON.
+
+- Describe the model download and a readable way to edit DOTe files in the README, and use an example address for Voxhelm.
+
 - Load an MLX model directory given as `~/...`, for example in `.env`. Before, the cache fingerprinted it, but the MLX worker took the name for a Hugging Face model and failed.
 
 - Use the default model when `TRANSCRIPT_MODEL_NAME` or `--model` is empty. Before, only Voxhelm did; MLX took the working directory for the model and read all its files.

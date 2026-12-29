@@ -549,3 +549,16 @@ def test_groq_rate_limit_retry_resends_audio(mocker, monkeypatch, audio):
     assert len(bodies) == 2
     assert all(b"dummy audio data" in body for body in bodies)
     assert json.loads(transcript_path.read_text()) == {"segments": []}
+
+
+def test_whisper_cpp_without_output_names_the_language(mocker, tmp_path):
+    # whisper-cli prints its usage and exits with 0 for an unknown language.
+    from native_integrity_test import wav_bytes
+
+    mocker.patch("podcast_transcript.backends.run_checked")
+    chunk = tmp_path / "chunk_000.wav"
+    chunk.write_bytes(wav_bytes())
+    backend = WhisperCpp(model_name="model.bin", language="deutsch")
+    with pytest.raises(RuntimeError, match="language 'deutsch'"):
+        backend.transcribe(chunk, tmp_path / "chunk_000.json")
+    assert list(tmp_path.iterdir()) == [chunk]
