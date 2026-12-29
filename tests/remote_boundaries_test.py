@@ -4,7 +4,6 @@ import asyncio
 import gzip
 import json
 import sys
-import time
 
 import httpx
 import pytest
@@ -290,18 +289,20 @@ def test_remote_trickle_deadline_preserves_outputs_and_releases_lock(
     monkeypatch.setattr(Audio, "prepare_audio_for_transcription", _fake_prepare)
     monkeypatch.setattr(audio, "get_audio_duration", lambda _: 1.0)
 
+    # Only arriving blocks take time, so a busy machine cannot use up the budget
+    # before the response starts or while the retry runs.
+    clock = 0.0
+    monkeypatch.setattr(backends, "monotonic", lambda: clock)
+    monkeypatch.setattr(asyncio.BaseEventLoop, "time", lambda self: clock)
+
     class Trickle(Blocks):
         received = 0
 
-        def __iter__(self):
-            for block in self.blocks:
-                time.sleep(0.01)
-                self.received += 1
-                yield block
-
         async def __aiter__(self):
+            nonlocal clock
             for block in self.blocks:
-                await asyncio.sleep(0.01)
+                clock += 0.01
+                await asyncio.sleep(0)
                 self.received += 1
                 yield block
 
@@ -328,7 +329,7 @@ def test_remote_trickle_deadline_preserves_outputs_and_releases_lock(
     previous.write_text("previous completed transcript")
     with pytest.raises(RuntimeError, match="timed out.*ReadTimeout"):
         single_track.transcribe(url, backend)
-    assert stream.received < len(stream.blocks)
+    assert 0 < stream.received < len(stream.blocks)
     assert stream.closed
     assert previous.read_text() == "previous completed transcript"
     assert not (audio.episode_chunks_dir / "chunk_000.json").exists()

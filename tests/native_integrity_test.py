@@ -142,7 +142,9 @@ def test_failed_wav_conversion_preserves_final_and_source(
 
 
 @pytest.mark.parametrize("hang", [False, True])
-def test_native_stderr_uses_bounded_memory_tail(monkeypatch, hang):
+def test_native_stderr_uses_bounded_memory_tail(
+    monkeypatch, expire_commands_when, hang
+):
     popen = subprocess.Popen
     children = []
 
@@ -161,6 +163,18 @@ def test_native_stderr_uses_bounded_memory_tail(monkeypatch, hang):
         "import sys,time; sys.stderr.buffer.write(b'x'*5000000+b'\\nlast-synthetic-diagnostic\\n');sys.stderr.flush();"
         + ("time.sleep(30)" if hang else "sys.exit(7)")
     )
+    if hang:
+        tails = []
+
+        class ObservedTail(commands._Tail):
+            def __init__(self, limit):
+                super().__init__(limit)
+                tails.append(self)
+
+        monkeypatch.setattr(commands, "_Tail", ObservedTail)
+        expire_commands_when(
+            lambda: any(b"last-synthetic-diagnostic" in t.tail() for t in tails), 2
+        )
     already_tracing = tracemalloc.is_tracing()
     tracemalloc.start()
     baseline = tracemalloc.get_traced_memory()[0]

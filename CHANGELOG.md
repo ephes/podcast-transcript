@@ -238,6 +238,9 @@ Unreleased
 
 ### Development
 
+- Tests that raced a child process against a real timeout, or slept to see whether a process had been
+  killed, now react to observed events. The suite is faster and more reliable on a busy machine.
+
 - Divide the transcription run into modules with one responsibility each. `docs/architecture.md` describes them and the rules for changes. Commands, files and existing caches are unaffected.
 
 0.2.0 - 2026-11-17

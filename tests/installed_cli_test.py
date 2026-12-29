@@ -188,9 +188,9 @@ def test_ignored_hangup_stays_ignored(running_whisper):
     process, whisper = running_whisper(
         "import signal; signal.signal(signal.SIGHUP, signal.SIG_IGN)"
     )
+    # The first signal that is not ignored decides the exit code, and a pending
+    # SIGHUP is handled before SIGTERM. No wait is needed to see it ignored.
     process.send_signal(signal.SIGHUP)
-    with pytest.raises(subprocess.TimeoutExpired):
-        process.wait(timeout=1)
     os.kill(whisper, 0)
     process.send_signal(signal.SIGTERM)
     process.communicate(timeout=20)

@@ -3,7 +3,6 @@
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -21,8 +20,9 @@ def hanging(pid_file):
 import os, time
 
 def transcribe(path, **kwargs):
-    with open({str(pid_file)!r}, "w") as file:
+    with open({str(pid_file)!r} + ".new", "w") as file:
         file.write(str(os.getpid()))
+    os.replace(file.name, {str(pid_file)!r})
     time.sleep(120)
 """
 
@@ -195,19 +195,18 @@ def test_missing_dependency_fails_without_starting_worker(monkeypatch, tmp_path)
 
 
 def test_hung_worker_is_killed_and_previous_transcript_kept(
-    monkeypatch, tmp_path, fake_mlx
+    monkeypatch, tmp_path, fake_mlx, expire_commands_when
 ):
     monkeypatch.setattr(
         backends.settings, "transcript_local_transcription_timeout", "3"
     )
     pid_file = tmp_path / "worker.pid"
     fake_mlx(hanging(pid_file))
+    expire_commands_when(pid_file.exists, 3)
     out = tmp_path / "chunk.json"
     out.write_text("previous")
-    started = time.monotonic()
-    with pytest.raises(RuntimeError, match="MLX transcription"):
+    with pytest.raises(RuntimeError, match="MLX transcription timed out after 3 sec"):
         backends.MLX(model_name=None).transcribe(tmp_path / "chunk.mp3", out)
-    assert time.monotonic() - started < 30
     assert pid_file.exists(), "worker did not reach inference before the timeout"
     assert not alive(int(pid_file.read_text()))
     assert out.read_text() == "previous"
@@ -239,7 +238,7 @@ def test_worker_ignores_modules_planted_in_current_directory(
 
 
 def test_hung_worker_releases_episode_lock_and_retry_succeeds(
-    monkeypatch, tmp_path, fake_mlx
+    monkeypatch, tmp_path, fake_mlx, expire_commands_when
 ):
     monkeypatch.setattr(single_track.settings, "transcript_dir", tmp_path / "cache")
     monkeypatch.setattr(
@@ -258,8 +257,10 @@ def test_hung_worker_releases_episode_lock_and_retry_succeeds(
     store = audio.Audio(base_dir=single_track.settings.transcript_dir, url=source)
     backend = backends.MLX(model_name=None, prompt="retry")
 
-    fake_mlx(hanging(tmp_path / "worker.pid"))
-    with pytest.raises(RuntimeError, match="MLX transcription"):
+    pid_file = tmp_path / "worker.pid"
+    fake_mlx(hanging(pid_file))
+    expire_commands_when(pid_file.exists, 3)
+    with pytest.raises(RuntimeError, match="MLX transcription timed out after 3 sec"):
         single_track.transcribe(source, backend)
     assert not list(store.episode_chunks_dir.glob("chunk_000.json"))
 

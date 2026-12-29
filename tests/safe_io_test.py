@@ -1,5 +1,6 @@
 import logging
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -207,22 +208,47 @@ def test_capture_reports_pipe_close_faults(
         )
 
 
+# A descendant that lives until the test closes its connection. The operating system
+# closes the connection when the descendant is killed.
+CONNECTED_CHILD = """
+import socket, sys
+from pathlib import Path
+connection = socket.create_connection(("127.0.0.1", int(sys.argv[1])))
+Path(sys.argv[2]).write_text("ready")
+connection.recv(1)
+"""
+
+
+@pytest.fixture
+def child_server():
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(10)
+        yield server
+
+
+def assert_child_was_killed(server):
+    """Read the end of the child's connection; a surviving child would time out."""
+    connection, _ = server.accept()
+    with connection:
+        connection.settimeout(10)
+        assert connection.recv(1) == b""
+
+
 @pytest.mark.parametrize("interrupt", [False, True])
 def test_media_abort_kills_owned_child_tree_and_preserves_output(
-    tmp_path, monkeypatch, interrupt
+    tmp_path, monkeypatch, child_server, expire_commands_when, interrupt
 ):
     # A portable Python helper stands in for ffmpeg, with a child inheriting stderr.
-    # If the child survives it writes a marker before exiting.
     helper = tmp_path / "helper.py"
     ready = tmp_path / "ready"
-    survived = tmp_path / "survived"
+    port = child_server.getsockname()[1]
     helper.write_text("""
-import subprocess, sys, time
+import subprocess, sys
 from pathlib import Path
 sys.stderr.buffer.write(b'x' * 5000000)
 sys.stderr.flush()
-child = subprocess.Popen([sys.executable, "-c", "import sys,time; from pathlib import Path; Path(sys.argv[1]).write_text('ready'); time.sleep(2); Path(sys.argv[2]).write_text('survived')", sys.argv[2], sys.argv[3]])
 Path(sys.argv[1]).write_bytes(b"partial")
+child = subprocess.Popen([sys.executable, "-c", *sys.argv[2:]])
 child.wait()
 """)
     output = tmp_path / "final.mp3"
@@ -234,7 +260,15 @@ child.wait()
         if cmd[0] != "ffmpeg":
             return popen(cmd, **kwargs)
         process = popen(
-            [sys.executable, str(helper), cmd[-1], str(ready), str(survived)], **kwargs
+            [
+                sys.executable,
+                str(helper),
+                cmd[-1],
+                CONNECTED_CHILD,
+                str(port),
+                str(ready),
+            ],
+            **kwargs,
         )
         processes.append(process)
         if interrupt:
@@ -252,20 +286,16 @@ child.wait()
         return process
 
     monkeypatch.setattr("podcast_transcript.commands.subprocess.Popen", launch)
-    # raising=False lets the timeout regression run against the original code.
-    monkeypatch.setattr(
-        "podcast_transcript.config.settings.transcript_media_timeout",
-        1.0,
-        raising=False,
-    )
+    if not interrupt:
+        monkeypatch.setattr(
+            "podcast_transcript.config.settings.transcript_media_timeout", 1.0
+        )
+        expire_commands_when(ready.exists, 1)
     error = KeyboardInterrupt if interrupt else RuntimeError
-    start = time.monotonic()
     with pytest.raises(error, **({} if interrupt else {"match": "timed out"})):
         resample_audio(tmp_path / "input.mp3", output)
     assert ready.exists(), "fault must happen after the child was acquired"
-    assert time.monotonic() - start < 10
-    time.sleep(2.1)  # a surviving child would have written its marker by now
-    assert not survived.exists(), "owned child outlived the aborted command"
+    assert_child_was_killed(child_server)
     assert processes[0].poll() is not None  # direct child was reaped
     assert output.read_bytes() == b"previous good audio"
     assert sorted(p.name for p in tmp_path.glob("*.mp3")) == ["final.mp3"]
@@ -325,27 +355,22 @@ def test_whisper_cli_uses_separate_transcription_budget(mocker, tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process-group ownership")
 @pytest.mark.parametrize("status", [0, 7])
 def test_completed_leader_retires_pipe_detached_descendants(
-    tmp_path, monkeypatch, status
+    tmp_path, monkeypatch, child_server, expire_commands_when, status
 ):
     import signal
 
     ready = tmp_path / "ready"
-    survived = tmp_path / "survived"
-    child = (
-        "import sys,time; from pathlib import Path; "
-        "Path(sys.argv[1]).write_text('ready'); time.sleep(0.8); "
-        "Path(sys.argv[2]).write_text('survived')"
-    )
+    port = child_server.getsockname()[1]
     parent = (
         "import subprocess,sys,time; from pathlib import Path; "
-        "subprocess.Popen([sys.executable,'-c',sys.argv[1],sys.argv[2],sys.argv[3]], "
+        "subprocess.Popen([sys.executable,'-c',*sys.argv[1:]], "
         "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); "
-        "\nwhile not Path(sys.argv[2]).exists(): time.sleep(0.01)\n"
+        "\nwhile not Path(sys.argv[3]).exists(): time.sleep(0.01)\n"
         f"sys.exit({status})"
     )
     # An unrelated owned-by-test process must not receive the command's group signal.
     unrelated = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(10)"], start_new_session=True
+        [sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True
     )
     killpg = os.killpg
     signaled = []
@@ -357,8 +382,10 @@ def test_completed_leader_retires_pipe_detached_descendants(
         return killpg(group, sig)
 
     monkeypatch.setattr(os, "killpg", signal_owned)
+    expire_commands_when(lambda: False, 0)  # The command budget never runs out.
     try:
-        args = [sys.executable, "-c", parent, child, str(ready), str(survived)]
+        args = [sys.executable, "-c", parent, CONNECTED_CHILD, str(port)]
+        args.append(str(ready))
         if status:
             with pytest.raises(RuntimeError, match="exit code 7"):
                 commands.capture_checked(args, description="Synthetic tree", timeout=5)
@@ -368,10 +395,7 @@ def test_completed_leader_retires_pipe_detached_descendants(
                 == b""
             )
         assert ready.exists()
-        time.sleep(1)
-        assert not survived.exists(), (
-            "pipe-detached descendant outlived completed leader"
-        )
+        assert_child_was_killed(child_server)
         assert signaled
         assert unrelated.poll() is None
     finally:

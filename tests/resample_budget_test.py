@@ -1,9 +1,9 @@
 """Resampling has an output-byte budget before chunk splitting."""
 
 import shutil
+import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -32,10 +32,10 @@ def test_resample_rejects_limit_even_on_success(tmp_path, monkeypatch, size):
 
 @pytest.mark.parametrize("closed_pipes", [False, True])
 def test_growing_resample_is_stopped_before_command_deadline(
-    tmp_path, monkeypatch, closed_pipes
+    tmp_path, monkeypatch, expire_commands_when, closed_pipes
 ):
     monkeypatch.setattr(audio, "RESAMPLED_MAX_BYTES", 32, raising=False)
-    monkeypatch.setattr(audio.settings, "transcript_media_timeout", 5)
+    expire_commands_when(lambda: False, 0)  # The command budget never runs out.
     target = tmp_path / "prepared.mp3"
     target.write_bytes(b"previous")
     popen = subprocess.Popen
@@ -47,18 +47,19 @@ def test_growing_resample_is_stopped_before_command_deadline(
         script = (
             "import os,sys,time; from pathlib import Path; "
             + ("os.close(2); " if closed_pipes else "")
-            + "time.sleep(0.1); Path(sys.argv[1]).write_bytes(b'x' * 33); time.sleep(1.5)"
+            + "time.sleep(0.1); Path(sys.argv[1]).write_bytes(b'x' * 33); time.sleep(120)"
         )
         process = popen([sys.executable, "-c", script, cmd[-1]], **kwargs)
         processes.append(process)
         return process
 
     monkeypatch.setattr(subprocess, "Popen", launch)
-    started = time.monotonic()
     with pytest.raises(RuntimeError, match="output byte limit"):
         audio.resample_audio(tmp_path / "source.mp3", target)
-    assert time.monotonic() - started < 1.5
-    assert processes[0].poll() is not None
+    if sys.platform == "win32":
+        assert processes[0].poll() is not None
+    else:
+        assert processes[0].poll() == -signal.SIGKILL  # stopped, not finished
     assert commands[0][-3:-1] == ["-fs", "32"]
     assert target.read_bytes() == b"previous"
     assert not list(tmp_path.glob(".output-*"))

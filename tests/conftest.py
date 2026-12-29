@@ -59,6 +59,32 @@ def fake_mlx(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def expire_commands_when(monkeypatch):
+    """Expire a command budget at an observed event, however slow the machine is.
+
+    The clock of owned commands stands still until ``event()`` is true, then moves
+    on by exactly ``seconds``. A longer budget than that never expires, so the real
+    time guard reports it, as it does when the event never happens.
+    """
+    import time
+    from types import SimpleNamespace
+
+    from podcast_transcript import commands
+
+    def install(event, seconds):
+        started = time.monotonic()
+
+        def monotonic():
+            assert time.monotonic() - started < 60, "command was not stopped"
+            return started + (seconds if event() else 0)
+
+        clock = SimpleNamespace(monotonic=monotonic, sleep=time.sleep)
+        monkeypatch.setattr(commands, "time", clock)
+
+    return install
+
+
+@pytest.fixture
 def episode(tmp_path, monkeypatch):
     from podcast_transcript import audio, single_track
     from single_track_test import RecordingBackend

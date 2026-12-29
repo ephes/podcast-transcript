@@ -1122,6 +1122,11 @@ and failure exits. Tests set isolated transcript directories before importing pa
 use no accounts or personal audio. Timing regressions also probe a tiny generated silent WAV
 with the installed ffprobe, alongside exact-decimal timing and synthetic backend failure/restart checks.
 
+Tests must not depend on how busy the machine is. If a command must reach a certain point before its
+budget runs out, use the `expire_commands_when` fixture: it moves the command clock when an observed
+event happens, instead of hoping that a child process starts within a second. To show that a process
+was killed, observe its end (for example a closed connection) instead of sleeping.
+
 ### Code Style and Linting
 
 Install pre-commit hooks to ensure code consistency:
