@@ -1179,7 +1179,7 @@ just lint
 
 Build the distribution package:
 ```shell
-uv build
+uv build --clear
 ```
 
 Publish the package to PyPI:

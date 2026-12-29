@@ -1,6 +1,14 @@
 Unreleased
 ==========
 
+0.3.0 - 2026-12-29
+==================
+
+0.2.0 has a git tag and a GitHub release but was never published to PyPI. If you upgrade from 0.1.7
+on PyPI, the changes listed under 0.2.0 below are new to you as well. The first run per episode then
+downloads and transcribes the episode again; see "Cache directories from versions before 0.2.0" in
+the README.
+
 ### Compatibility
 
 - Python 3.11 or newer is required for filelock 4.3.3 or later, which fixes security issues in episode locking. The episode lock no longer falls back to a marker file: on Unix a transcript directory whose file system lacks `flock`, and any platform where filelock offers only a marker-file lock, now fails with an error instead of using a lock that could survive a crash. Python 3.10 users will no longer receive package updates.
@@ -257,7 +265,9 @@ Unreleased
 
 ### Security
 
-- Update dependencies.
+- Update the locked urllib3 to 2.8.1. Lock-only change: only development checkouts and the optional
+  `mlx` extra use urllib3. `uv tool upgrade podcast-transcript` updates the dependencies of an
+  installed tool.
 
 0.2.0 - 2026-11-17
 ==================
