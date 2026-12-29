@@ -243,6 +243,10 @@ Unreleased
 
 - Divide the transcription run into modules with one responsibility each. `docs/architecture.md` describes them and the rules for changes. Commands, files and existing caches are unaffected.
 
+### Security
+
+- Update dependencies.
+
 0.2.0 - 2026-11-17
 ==================
 
