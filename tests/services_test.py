@@ -44,9 +44,9 @@ def test_groq_model_name_valid():
     assert groq.model_name == model_name
 
 
-def test_groq_model_name_invalid():
-    # Given an invalid model name
-    model_name = "invalid-model"
+# Groq shut down the distil model on 2025-08-23.
+@pytest.mark.parametrize("model_name", ["invalid-model", "distil-whisper-large-v3-en"])
+def test_groq_model_name_invalid(model_name):
 
     # When a Groq instance is created
     with pytest.raises(ValueError):

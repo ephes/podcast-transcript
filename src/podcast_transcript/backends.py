@@ -202,7 +202,6 @@ class Groq:
         supported_models = [
             "whisper-large-v3",
             "whisper-large-v3-turbo",
-            "distil-whisper-large-v3-en",
         ]
         if model_name not in set(supported_models):
             raise ValueError(

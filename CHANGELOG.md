@@ -42,6 +42,8 @@ Unreleased
 
 ### Fixes
 
+- Refuse the Groq model `distil-whisper-large-v3-en` before the source is accessed. Groq shut it down on 2025-08-23; use `whisper-large-v3-turbo`.
+
 - Report a mistyped local path without creating an empty episode directory or asking to restore a source that was never cached.
 
 - Transcribe with `--processors 1` by default. whisper-cpp cut the audio into four parts, also on the GPU, and often wrote wrong or invented text at the cuts. The count is now part of the transcript cache identity: existing whisper-cpp transcripts are transcribed again once on the next run, and the old ones stay in use until that succeeds and are then kept for `--restore-last-success`. Transcription takes longer; `--processors 4` selects the former behavior.

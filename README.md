@@ -179,6 +179,7 @@ You can also set the following environment variables or specify them in the .env
   overrides `.env`, and `--backend` overrides both. The built-in default is `whisper-cpp`.
 - **TRANSCRIPT_MODEL_NAME**: The name of the model to use for the transcript
   (default is "ggml-large-v3.bin" for whisper-cpp, "whisper-large-v3" for Groq and "mlx-community/whisper-large-v3-mlx" for MLX).
+  Groq accepts "whisper-large-v3" and "whisper-large-v3-turbo".
 - **TRANSCRIPT_PROMPT**: The prompt to use for the transcription (default is "podcast-transcript").
 - **TRANSCRIPT_LANGUAGE**: The language code for the transcription (default is en, you could set it to de for example).
 - **TRANSCRIPT_HTTP_READ_TIMEOUT**: Positive finite seconds for each complete Groq or Voxhelm request,
