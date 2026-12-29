@@ -8,7 +8,7 @@ from urllib.parse import unquote
 
 import httpx
 
-from . import check_whisper_tools, display_path, effective_settings
+from . import check_mlx_model, check_whisper_tools, display_path, effective_settings
 from .config import (
     CONFIGURATION_KEYS,
     DEFAULT_MODELS,
@@ -131,13 +131,19 @@ def show_config(args: argparse.Namespace) -> int:
             raise RuntimeError("ffprobe was not found on PATH.")
         if backend == "whisper-cpp":
             check_whisper_tools(settings.whisper_cpp_models_dir / model)
-        elif backend == "mlx" and importlib.util.find_spec("mlx_whisper") is None:
-            raise RuntimeError("MLX backend dependencies are not installed.")
+        elif backend == "mlx":
+            if importlib.util.find_spec("mlx_whisper") is None:
+                raise RuntimeError("MLX backend dependencies are not installed.")
+            check_mlx_model(model)
     except RuntimeError as error:
         # The diagnostic may quote the model path as an escaped literal whose
         # escaping depends on the whole path, so check the raw path instead.
-        model_path = str(settings.whisper_cpp_models_dir / model)
-        hidden = backend == "whisper-cpp" and show(model_path) == "[redacted]"
+        model_path = (
+            settings.whisper_cpp_models_dir / model
+            if backend == "whisper-cpp"
+            else model
+        )
+        hidden = backend in {"whisper-cpp", "mlx"} and show(model_path) == "[redacted]"
         print(f"Tool preflight: {'[redacted]' if hidden else show(error)}")
         return 1
     print("Tool preflight: OK")

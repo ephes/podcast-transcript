@@ -1,6 +1,10 @@
 Unreleased
 ==========
 
+### Fixes
+
+- Report a missing local MLX model directory given as `~/...`, `./...`, `../...` or `/...` in `transcribe --show-config` and before the audio is downloaded or prepared. Before, the tool preflight said OK and the run failed only after preparing the audio, with an error about an invalid Hugging Face name.
+
 0.3.0 - 2026-12-29
 ==================
 

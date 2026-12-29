@@ -94,11 +94,29 @@ def groq_from_settings(my_settings: Settings) -> backends.Groq:
 def mlx_from_settings(my_settings: Settings) -> backends.MLX:
     from . import backends
 
-    return backends.MLX(
+    backend = backends.MLX(
         model_name=my_settings.transcript_model_name,
         language=my_settings.transcript_language,
         prompt=my_settings.transcript_prompt,
     )
+    check_mlx_model(backend.model_name)
+    return backend
+
+
+def check_mlx_model(model_name: str) -> None:
+    # Hugging Face names never start like this. MLX looks up any other missing
+    # name there, so only these are known to be local.
+    if not model_name.startswith(("~", "/", ".")):
+        return
+    path = Path(os.path.expanduser(model_name))
+    if not path.exists():
+        raise RuntimeError(
+            f"The MLX model directory {display_path(model_name)} does not exist."
+        )
+    if path.is_symlink() or not path.is_dir():
+        raise RuntimeError(
+            f"Expected an MLX model directory, not a file or link, at {display_path(model_name)}."
+        )
 
 
 def voxhelm_from_settings(my_settings: Settings) -> backends.Voxhelm:

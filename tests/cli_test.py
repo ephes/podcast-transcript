@@ -864,3 +864,61 @@ def test_missing_whisper_model_names_the_download(tmp_path, monkeypatch):
     model.symlink_to("real.bin")
     with pytest.raises(RuntimeError, match="Expected a regular"):
         check_whisper_tools(model)
+
+
+@pytest.fixture
+def mlx_cli(tmp_path, monkeypatch, fake_mlx):
+    fake_mlx("")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("TRANSCRIPT_DIR", str(tmp_path / "out"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    for tool in ("ffmpeg", "ffprobe"):
+        (tmp_path / tool).touch(mode=0o700)
+    (tmp_path / "file").touch()
+    (tmp_path / "model").mkdir()
+    (tmp_path / "link").symlink_to("model")
+
+    def run(*arguments):
+        return inspect_cli("--backend", "mlx", *arguments)
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("model", "message"),
+    [
+        ("~/missing", "~/missing does not exist"),
+        ("./missing", "./missing does not exist"),
+        ("../missing", "../missing does not exist"),
+        ("/missing-model/weights", "/missing-model/weights does not exist"),
+        ("~/file", "Expected an MLX model directory"),
+        ("./link", "Expected an MLX model directory"),
+    ],
+)
+def test_unusable_local_mlx_model_is_reported_before_the_source(
+    tmp_path, mlx_cli, model, message
+):
+    preflight = mlx_cli("--show-config", "--model", model)
+    assert preflight.returncode == 1
+    assert message in preflight.stdout.splitlines()[-1]
+    run = mlx_cli("--model", model, "missing-source.mp3")
+    assert run.returncode == 1
+    assert message in " ".join((run.stdout + run.stderr).split())
+    assert not list((tmp_path / "out").glob("*"))
+
+
+@pytest.mark.parametrize("model", ["", "org/name", "name", "~/model", "./model"])
+def test_mlx_preflight_accepts_hub_names_and_model_directories(mlx_cli, model):
+    result = mlx_cli("--show-config", "--model", model)
+    assert result.returncode == 0, result.stdout
+    assert result.stdout.splitlines()[-1] == "Tool preflight: OK"
+
+
+def test_mlx_preflight_withholds_a_model_path_containing_a_key(monkeypatch, mlx_cli):
+    monkeypatch.setenv("VOXHELM_API_KEY", "quote'key")
+    result = mlx_cli("--show-config", "--model", "./a\"b\tquote'key")
+    assert result.returncode == 1
+    assert result.stdout.splitlines()[-1] == "Tool preflight: [redacted]"
+    assert "key" not in (result.stdout + result.stderr).replace("_API_KEY", "")
