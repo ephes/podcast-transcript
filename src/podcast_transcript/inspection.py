@@ -70,7 +70,7 @@ def show_config(args: argparse.Namespace) -> int:
         print("Unsupported TRANSCRIPT_BACKEND.", file=sys.stderr)
         return 1
     model = settings.transcript_model_name
-    if model is None or (backend == "voxhelm" and not model):
+    if not model:
         model = DEFAULT_MODELS[backend]
         settings.sources["TRANSCRIPT_MODEL_NAME"] = "default"
     # Include keys a later source overrode: an earlier value is still secret.

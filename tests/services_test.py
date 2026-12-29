@@ -7,7 +7,8 @@ import httpx
 import pytest
 
 from podcast_transcript import backends
-from podcast_transcript.backends import Groq, Voxhelm, WhisperCpp
+from podcast_transcript.backends import MLX, Groq, Voxhelm, WhisperCpp
+from podcast_transcript.config import DEFAULT_MODELS
 
 
 def patch_stream(mocker, *, return_value=None, side_effect=None):
@@ -44,10 +45,24 @@ def test_groq_model_name_valid():
     assert groq.model_name == model_name
 
 
+@pytest.mark.parametrize("model_name", [None, ""])
+def test_unset_or_empty_model_name_selects_the_default(model_name):
+    # ``TRANSCRIPT_MODEL_NAME=`` in .env must not name the working directory.
+    options = {"model_name": model_name, "language": "en", "prompt": "dummy"}
+    voxhelm = {"api_base": "https://example.test", "api_key": "dummy"}
+    for name, backend in {
+        "groq": Groq(api_key="dummy", **options),
+        "mlx": MLX(**options),
+        "voxhelm": Voxhelm(**voxhelm, **options),
+        "whisper-cpp": WhisperCpp(**options),
+    }.items():
+        assert backend.model_name == DEFAULT_MODELS[name]
+    assert WhisperCpp(**options).model_path.name == DEFAULT_MODELS["whisper-cpp"]
+
+
 # Groq shut down the distil model on 2025-08-23.
 @pytest.mark.parametrize("model_name", ["invalid-model", "distil-whisper-large-v3-en"])
 def test_groq_model_name_invalid(model_name):
-
     # When a Groq instance is created
     with pytest.raises(ValueError):
         Groq(api_key="dummy", model_name=model_name, language="en", prompt="dummy")

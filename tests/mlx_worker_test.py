@@ -58,6 +58,26 @@ def test_success_runs_in_worker_and_keeps_prompt_out_of_argv(
     assert not list(tmp_path.glob(".mlx-*"))
 
 
+def test_worker_loads_the_model_directory_the_cache_fingerprints(
+    monkeypatch, tmp_path, fake_mlx
+):
+    fake_mlx("""
+    def transcribe(path, **kwargs):
+        model = kwargs["path_or_hf_repo"]
+        return {"segments": [{"start": 0, "end": 1, "text": model}]}
+    """)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    model = tmp_path / "model"
+    model.mkdir()
+    (model / "weights").write_bytes(b"synthetic")
+    backend = backends.MLX(model_name="~/model")
+    metadata = single_track.backend_cache_metadata(backend)
+    assert metadata["model"] == "~/model" and "local_model_sha256" in metadata
+    out = tmp_path / "chunk.json"
+    backend.transcribe(tmp_path / "chunk.mp3", out)
+    assert json.loads(out.read_text())["segments"][0]["text"] == str(model)
+
+
 @pytest.mark.parametrize("excess", [0, 1, 70_000])
 def test_worker_result_file_respects_byte_limit(
     monkeypatch, tmp_path, fake_mlx, excess

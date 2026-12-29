@@ -191,9 +191,7 @@ class Groq:
         self, *, api_key: str, model_name: str | None, language: str, prompt: str
     ):
         self.api_key = api_key
-        if model_name is None:
-            model_name = DEFAULT_MODELS["groq"]
-        self.model_name = self.validate_model(model_name)
+        self.model_name = self.validate_model(model_name or DEFAULT_MODELS["groq"])
         self.language = language
         self.prompt = prompt
 
@@ -351,10 +349,8 @@ class MLX:
         prompt: str | None = None,
         language: str | None = None,
     ):
-        if model_name is None:
-            model_name = DEFAULT_MODELS["mlx"]
         # cannot validate model name because it could be a path to a local model
-        self.model_name = model_name
+        self.model_name = model_name or DEFAULT_MODELS["mlx"]
         self.word_timestamps = word_timestamps
         self.prompt = prompt
         self.language = language
@@ -377,7 +373,8 @@ class MLX:
                 json.dumps(
                     {
                         "audio": str(audio_file),
-                        "model": self.model_name,
+                        # The cache fingerprints the model at the same expanded path.
+                        "model": os.path.expanduser(self.model_name),
                         "word_timestamps": self.word_timestamps,
                         "prompt": self.prompt,
                         "language": self.language,
@@ -523,10 +520,8 @@ class WhisperCpp:
             or processors < 1
         ):
             raise ValueError("processors must be a positive integer")
-        if model_name is None:
-            model_name = DEFAULT_MODELS["whisper-cpp"]
-        self.model_name = model_name
-        self.model_path = settings.whisper_cpp_models_dir / model_name
+        self.model_name = model_name or DEFAULT_MODELS["whisper-cpp"]
+        self.model_path = settings.whisper_cpp_models_dir / self.model_name
         self.language = language
         self.prompt = prompt
         self.processors = processors

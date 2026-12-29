@@ -42,6 +42,10 @@ Unreleased
 
 ### Fixes
 
+- Load an MLX model directory given as `~/...`, for example in `.env`. Before, the cache fingerprinted it, but the MLX worker took the name for a Hugging Face model and failed.
+
+- Use the default model when `TRANSCRIPT_MODEL_NAME` or `--model` is empty. Before, only Voxhelm did; MLX took the working directory for the model and read all its files.
+
 - Refuse the Groq model `distil-whisper-large-v3-en` before the source is accessed. Groq shut it down on 2025-08-23; use `whisper-large-v3-turbo`.
 
 - Report a mistyped local path without creating an empty episode directory or asking to restore a source that was never cached.

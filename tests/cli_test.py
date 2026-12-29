@@ -667,6 +667,7 @@ def test_show_config_sources_and_secrets(tmp_path, monkeypatch):
     monkeypatch.setenv("TRANSCRIPT_HOME", str(tmp_path))
     monkeypatch.setenv("TRANSCRIPT_DIR", str(tmp_path / "unused"))
     monkeypatch.setenv("TRANSCRIPT_LANGUAGE", "de")
+    monkeypatch.setenv("TRANSCRIPT_MODEL_NAME", "")
     monkeypatch.setenv("VOXHELM_API_BASE", "https://example.test/?key=query-secret")
     monkeypatch.setenv("PATH", str(tmp_path))
     for tool in ("ffmpeg", "ffprobe"):
