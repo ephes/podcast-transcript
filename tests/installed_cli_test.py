@@ -56,6 +56,9 @@ def test_sigint_during_transcription(tmp_path, release_failed):
         from podcast_transcript import config
         from podcast_transcript.single_track import _EPISODE_LOCK_RELEASE_WARNING
 
+        # A shell starts background jobs, such as this test run, with SIGINT ignored.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+
         def interrupted(source, backend):
             try:
                 signal.raise_signal(signal.SIGINT)
