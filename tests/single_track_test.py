@@ -1044,10 +1044,17 @@ def test_missing_cached_local_source_has_clear_error(mocker, tmp_path):
     audio.prepare_audio_for_transcription()
     source.unlink()
     with pytest.raises(
-        RuntimeError, match="Local source audio is missing:.*episode.mp3"
+        RuntimeError, match="Local source audio is missing:.*episode.mp3.*Restore"
     ):
         audio.prepare_audio_for_transcription()
     assert audio.episode_path.read_bytes() == b"AAAA"
+
+
+def test_mistyped_local_source_leaves_no_episode_directory(tmp_path):
+    audio = Audio(base_dir=tmp_path / "cache", url=str(tmp_path / "typo.mp3"))
+    with pytest.raises(RuntimeError, match="audio is missing: .*typo.mp3.$"):
+        audio.prepare_audio_for_transcription()
+    assert not audio.podcast_dir.exists()
 
 
 def test_unchanged_local_source_only_hashes_original(mocker, tmp_path):

@@ -702,10 +702,10 @@ class Audio(EpisodePaths):
         try:
             fingerprint = self._content_fingerprint(source_path)
         except FileNotFoundError as exc:
-            raise RuntimeError(
-                f"Local source audio is missing: {source_path}. "
-                "Restore the source file before reusing its cache."
-            ) from exc
+            message = f"Local source audio is missing: {source_path}."
+            if self.podcast_dir.is_dir():
+                message += " Restore the source file before reusing its cache."
+            raise RuntimeError(message) from exc
         try:
             cached = load_control_json(self.source_metadata_path, expected_type=dict)
         except FileNotFoundError:
@@ -785,13 +785,12 @@ class Audio(EpisodePaths):
         self._probed_durations.clear()
         self.validate_storage_roles()
         source = self.validate_control_files()
+        # A mistyped local path must not leave an empty episode directory behind.
+        changed = not self._is_http_url and self._local_source_changed()
         private_mkdir(self.podcast_dir)
-        if self._is_http_url:
-            interrupted = source == {"refresh_pending": True}
-            if self.refresh_source or interrupted:
-                return self._prepare_changed_source(interrupted=interrupted)
-        elif self._local_source_changed():
-            return self._prepare_changed_source()
+        interrupted = self._is_http_url and source == {"refresh_pending": True}
+        if changed or self.refresh_source or interrupted:
+            return self._prepare_changed_source(interrupted=interrupted)
         self.make_sure_audio_file_exists()
         self.make_sure_audio_file_is_resampled()
         return self.split_into_chunks()

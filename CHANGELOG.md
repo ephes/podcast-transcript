@@ -42,6 +42,8 @@ Unreleased
 
 ### Fixes
 
+- Report a mistyped local path without creating an empty episode directory or asking to restore a source that was never cached.
+
 - Transcribe with `--processors 1` by default. whisper-cpp cut the audio into four parts, also on the GPU, and often wrote wrong or invented text at the cuts. The count is now part of the transcript cache identity: existing whisper-cpp transcripts are transcribed again once on the next run, and the old ones stay in use until that succeeds and are then kept for `--restore-last-success`. Transcription takes longer; `--processors 4` selects the former behavior.
 
 - Keep the previous transcripts when settings change and an export is missing, for example the plain text that podcast-pipeline deletes before every run. The missing export is derived from the DOTe file first. Before, all previous transcripts were deleted before the new ones existed.
